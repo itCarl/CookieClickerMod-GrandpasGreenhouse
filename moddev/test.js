@@ -1263,6 +1263,69 @@ console.log('\nnursery blocked by immortals');
 })();
 
 /* ------------------------------------------------------------------ *
+ * A walled-off nursery must not be masked by a dead-end seed. When immortals
+ * block every tile the whole weed/fungus branch is reachable only through a
+ * nursery that can never run - but if one lone seed is still sowable and leads
+ * nowhere new (a juicy queenbeet off eight queenbeet, unblocking nothing), the
+ * assistant used to breed it forever and quietly strand a dozen fungus seeds
+ * behind the dead weed. It must say stuck instead, as it does when nothing at
+ * all is sowable, so the player knows to free a corner.
+ * ------------------------------------------------------------------ */
+console.log('\nnursery walled off, only a dead-end seed left');
+(function () {
+	// Only the nursery-gated fungus branch and the juicy queenbeet are missing.
+	// Every parent of the queenbeet recipe is in hand, so that seed stays
+	// sowable; everything in the fungus branch needs meddleweed, which only the
+	// nursery can raise.
+	var FUNGUS = ['meddleweed', 'brownMold', 'crumbspore', 'whiteMildew', 'doughshroom',
+		'glovemorel', 'cheapcap', 'foolBolete', 'wrinklegill', 'greenRot', 'ichorpuff'];
+	var sb = fresh();
+	sb.clear();
+	for (var k in sb.M.plants) sb.M.plants[k].unlocked = 1;
+	FUNGUS.concat(['queenbeetLump']).forEach(function (key) { sb.M.plants[key].unlocked = 0; });
+	sb.M.getUnlockedN();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('');                        // Auto
+
+	// The juicy queenbeet is the one seed still sowable - and it leads nowhere.
+	ok('a dead-end seed is all that is sowable',
+		!!sb.mod.getRecipe('queenbeetLump') && !sb.mod.getRecipe('brownMold'),
+		JSON.stringify({lump: !!sb.mod.getRecipe('queenbeetLump'), mold: !!sb.mod.getRecipe('brownMold')}));
+
+	// Empty plot: the nursery is possible, so it must be chosen over the dead end.
+	var plan = sb.mod.replan();
+	ok('empty plot: nursery over the dead-end seed', !!plan && !!plan.nursery, JSON.stringify(plan && plan.label));
+
+	// Four immortal elderwort, one per quadrant, put an immortal on or beside
+	// every tile - no meddleweed can ever sprout.
+	[[1, 1], [4, 1], [1, 4], [4, 4]].forEach(function (c) { sb.plant('elderwort', c[0], c[1]); });
+	plan = sb.mod.replan();
+	ok('walled off: not breeding the dead-end seed', !(plan && plan.target === 'queenbeetLump'),
+		JSON.stringify(plan && (plan.label || plan)));
+	ok('walled off: plan says stuck', !!plan && !!plan.stuck, JSON.stringify(plan));
+	ok('walled off: status names the deadlock',
+		sb.mod.getStatus().indexOf('stuck') === 0, sb.mod.getStatus());
+
+	// Stepping past it changes nothing - no fungus seed is ever banked, and the
+	// assistant does not quietly grind the queenbeet it cannot finish.
+	var bankedFungus = function () {
+		var n = 0; FUNGUS.forEach(function (key) { if (sb.M.plants[key].unlocked) n++; }); return n;
+	};
+	for (var s = 0; s < 40; s++) sb.step();
+	ok('walled off: still stuck after stepping', !!sb.mod.getPlan() && !!sb.mod.getPlan().stuck,
+		JSON.stringify(sb.mod.getPlan()));
+	eq('walled off: no fungus seed smuggled out', bankedFungus(), 0);
+
+	// Uprooting one elderwort by hand restores a weedable corner, so the
+	// nursery is a plan again rather than a dead end - the stuck verdict is not
+	// sticky. (0,0) now has no immortal on it or beside it.
+	sb.M.plot[1][1] = [0, 0];
+	plan = sb.mod.replan();
+	ok('freed corner: nursery again, not stuck', !!plan && !!plan.nursery && !plan.stuck,
+		JSON.stringify(plan && plan.label));
+})();
+
+/* ------------------------------------------------------------------ *
  * setHTML must not trust el.innerHTML as its change detector: a real
  * browser re-serializes what it parsed, so the readback never matches and
  * the grid rebuilds thirty times a second. The cache keys on what the mod

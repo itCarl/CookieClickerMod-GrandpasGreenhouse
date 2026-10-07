@@ -499,18 +499,12 @@ function bestTarget(m) {
 }
 
 /**
- * What an empty plot is worth, in the same units as a breeding target.
- *
- * This has to compete rather than wait its turn. Once the seeds reachable
- * without fungus are banked there is usually still *something* sowable - from
- * a plot of elderwort, shriekbulb is offered at 0.1% - so a "nursery only when
- * nothing else is growable" rule never fires, and the assistant grinds a dead
- * end forever while fifteen seeds sit behind a weed it refuses to farm.
- *
- * The weed sprouts at 0.002 * weedMult per bare, wholly isolated tile, and
- * uprooting it ripe returns a spore about 18% of the time.
+ * What running the nursery would unlock, in the same units bestTarget scores a
+ * seed by: one for each still-missing weed, plus the two spores it drops and
+ * whatever banking each of those would itself unblock. Zero once the whole
+ * weed/fungus gateway is banked - there is nothing left for a nursery to reach.
  */
-function nurseryScore(m) {
+function nurseryGain(m) {
 	var gain = 0;
 	// The weed itself is read off the game's own flag; the fungi it drops are
 	// hardcoded in M.harvest, so their names are checked against the garden
@@ -524,6 +518,23 @@ function nurseryScore(m) {
 		var sp = m.plants[spores[i]];
 		if (sp && !sp.unlocked) gain += 1 + unblockCount(m, spores[i]);
 	}
+	return gain;
+}
+
+/**
+ * What an empty plot is worth, in the same units as a breeding target.
+ *
+ * This has to compete rather than wait its turn. Once the seeds reachable
+ * without fungus are banked there is usually still *something* sowable - from
+ * a plot of elderwort, shriekbulb is offered at 0.1% - so a "nursery only when
+ * nothing else is growable" rule never fires, and the assistant grinds a dead
+ * end forever while fifteen seeds sit behind a weed it refuses to farm.
+ *
+ * The weed sprouts at 0.002 * weedMult per bare, wholly isolated tile, and
+ * uprooting it ripe returns a spore about 18% of the time.
+ */
+function nurseryScore(m) {
+	var gain = nurseryGain(m);
 	if (!gain) return 0;
 	// The gate is deliberately binary, not a scale-down: the nursery clears
 	// the plot itself, so what stands on it today says nothing about how many
@@ -583,6 +594,14 @@ function decideBreed(m) {
 		if (ns > 0) return {nursery: true};
 		return {stuck: true};
 	}
+	// The weed/fungus branch is reachable only through the nursery, and
+	// immortals have walled it off: there is gain to be had, but no tile a weed
+	// could ever sprout in. If the one thing still sowable leads nowhere new - a
+	// dead end such as a juicy queenbeet, which unblocks no missing seed - that
+	// branch is stranded for good. Say so, the way a fully blocked plot does,
+	// instead of grinding the dead end forever while a dozen seeds sit behind a
+	// weed that can never sprout.
+	if (nurseryGain(m) && !nurseryCapacity(m) && !unblockCount(m, bt.key)) return {stuck: true};
 	return {target: bt.key, recipe: bestRecipeFor(m, bt.key)};
 }
 
