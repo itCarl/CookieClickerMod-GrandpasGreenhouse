@@ -131,6 +131,41 @@ meddleweed, and lets it ripen to age 90 before uprooting it - the spore it drops
 when pulled is worth `0.2 * age/100`, so about 18% at 90 against 10% at
 maturity.
 
+### A seedling secures its seed
+
+Once a seedling of the target is on the plot, the seed is as good as banked: it
+only has to ripen. Every further copy the layout rolls is worth nothing - and
+for a slow seed the plot would sit on that layout for its whole growth. So the assistant treats the species as secured and
+moves on to the next target straight away:
+
+- **The next layout is planned around the seedling.** Its tile is fixed - never
+  sown over, never cleared - and it counts as a neighbour when the layout is
+  scored, like any other plant standing there.
+- **Nothing contagious goes next to it.** Meddleweed, crumbspore and doughshroom
+  (the game's own `plantContam` table) can overwrite a plant they share an edge
+  with, once they are mature. The new layout never puts one of them on the four
+  tiles around the seedling. A weed that sprouts there is pulled the step it
+  shows up instead of being left to ripen, and a fungus there is cleared
+  whatever its age - through the usual question, like any other removal.
+  Diagonals are safe: the game only contaminates in the four cardinal
+  directions. Seedlings the game flags `noContam` (queenbeet, duketater, ...)
+  need no guard at all.
+- **The seedling is harvested at maturity**, which banks it, and the new layout
+  carries on.
+- **If the seedling is lost before it is banked**, the species is simply no
+  longer on the plot, and it becomes the target again on the next look. Nothing
+  about the switch is remembered between steps.
+
+This works the same for a seed you picked yourself and for the assistant's own
+pick, and it chains: if the next target sprouts too, that one is secured as
+well. The status line and the panel heading name both, e.g. `Breeding
+Thumbcorn (protecting the Queenbeet seedling)`. Moving on is a layout change
+like any other, so with "Ask before clearing" on it asks again before it
+uproots anything for the new layout.
+
+On the benchmark below it took Breed from 28.6 to 30.3 of 34, and ten species
+from step 689 to step 476.
+
 ## Benchmark
 
 `moddev/garden.js` loads the game's real `minigameGarden.js` into a sandbox with a
@@ -146,24 +181,25 @@ node moddev/bench.js 3000 20
 
                 seeds unlocked of 34
   Tend mode                     6.8
-  Breed mode                   28.8    (per seed: 30, 28, 28, 27, 31, 32, 29,
-                                        29, 28, 32, 16, 28, 32, 29, 29, 31,
-                                        28, 28, 30, 30)
+  Breed mode                   30.3    (per seed: 32, 29, 14, 32, 32, 32, 33,
+                                        31, 31, 30, 31, 31, 31, 29, 31, 32,
+                                        30, 32, 30, 32)
 
   Breed, steps to reach N species (every seed)
-   5 by step 189     10 by step 689     15 by step 917
+   5 by step 159     10 by step 476
 ```
 
-The 16 is real and is not the layout planner: on that seed eleven immortal
-elderwort end up scattered across the plot, the nursery needs bare tiles with no
-neighbours at all, and neither condition can give - so it waits for a weed that
-can never sprout. One seed in twenty, and a known hole.
+The 14 is real and is not the layout planner: on that seed immortal elderwort
+end up scattered across the plot, the nursery needs bare tiles with no
+neighbours at all, and neither condition can give - so the assistant says it is
+stuck rather than wait for a weed that can never sprout. One seed in twenty, and
+a known hole.
 
 Tend is not a strawman - it harvests everything mature, which is what banks a
 seed. It still finds only six, because the tree needs specific parents adjacent
 in specific counts, and left to itself the plot never arranges them.
 
-It plateaus around 29 of 34. The last few - Everdaisy (three mature tidygrass
+It plateaus around 30 of 34. The last few - Everdaisy (three mature tidygrass
 *and* three mature elderwort at once, 0.2%), Queenbeet lump (eight mature
 queenbeets around one tile, 0.1%), Shriekbulb, Ichorpuff - are rare enough to
 want a dedicated plot and patience. It keeps working on them; do not expect all
@@ -424,6 +460,9 @@ Three things about it are deliberate:
   - that last one was going to die this cycle anyway, so taking it is strictly
   better than letting it rot, and not worth a prompt. (With "Harvest mature
   plants" off nothing else would take it, so then it is asked about too.)
+- **A contagious plant next to a protected seedling is part of the question
+  whatever its age** (see "A seedling secures its seed"): once it matures it can
+  overwrite the seedling.
 - **A plant that has not matured yet is left to grow** - unless "Clear unwanted
   growth immediately" is on. Then a banked plant the layout does not want is
   part of the question (or, with Safety off, uprooted) as soon as it sprouts,
