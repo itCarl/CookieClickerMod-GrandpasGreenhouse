@@ -92,6 +92,7 @@ var DEFAULTS = {
 	clearImmediately: false,// clear unwanted banked growth as it sprouts, not once it matures
 	pullWeeds:     true,    // uproot meddleweed the plan does not want
 	askBeforeClearing: true,// ask before uprooting a plant the layout does not want
+	autoSoil:      false,   // Breed may switch between fertilizer and wood chips itself
 	expirySteps:   1,       // steps of the plant's own growth to leave before it withers
 	ripenWeeds:    90,      // let meddleweed reach this age before uprooting it
 	maxSpendPct:   0.15,    // most of your cookies the assistant may spend in one step
@@ -116,7 +117,8 @@ var SETTINGS_META = [
 	{key:'pullWeeds',     label:'Uproot ripe meddleweed the layout does not want', help:'setWeeds',
 		group:'Weeds'},
 	{key:'askBeforeClearing', label:'Ask before uprooting plants that stand in the way of the layout',
-		help:'setAsk', group:'Safety'}
+		help:'setAsk', group:'Safety'},
+	{key:'autoSoil',      label:'Switch soil automatically', help:'setSoil', group:'Soil'}
 ];
 
 var S = {};
@@ -259,6 +261,88 @@ function matureOdds(p) {
 	// A plant is mature for at least the step it crosses the line, and the
 	// cycle carries one more step for the tile to be replanted.
 	return Math.max(1, toHarvest - toMature) / (toHarvest + 1);
+}
+
+/* ------------------------------------------------------------------ *
+ * Timed sowing
+ *
+ * A rule naming two parents grown needs both mature windows open at once,
+ * and parents rarely grow at the same speed: everdaisy wants tidygrass and
+ * elderwort, and tidygrass cycles twice before elderwort comes of age. Sown
+ * the moment its tile frees up, the fast parent spends most of its life
+ * mature next to a slow one that is not. So the fast parent waits, and is
+ * sown when its own growth will end about when the slow one's does.
+ * ------------------------------------------------------------------ */
+
+// Off only if the benchmark ever says timing costs discoveries.
+var TIMED_SOWING = true;
+var IMMORTALS_FIXED = true;
+
+/** Steps from sowing to maturity, on average. */
+function stepsToMature(p) { return Math.ceil(matureAge(p) / ageStep(p)); }
+
+/** Steps a plant stays mature before it is taken; Infinity for an immortal. */
+function matureWindow(p) {
+	if (p.immortal) return Infinity;
+	var toHarvest = Math.max(1, Math.ceil(harvestAgeOf(p) / ageStep(p)));
+	return Math.max(1, toHarvest - stepsToMature(p));
+}
+
+/**
+ * Which parents of a recipe are timed against which: {fast: slow}. The slow
+ * parent is the one that takes longest to mature; every parent that matures
+ * sooner waits for it. Null when there is nothing to time.
+ */
+function timingFor(m, rec) {
+	if (!TIMED_SOWING || !rec || rec.parents.length < 2) return null;
+	var slow = null, most = -1;
+	for (var i = 0; i < rec.parents.length; i++) {
+		var n = stepsToMature(m.plants[rec.parents[i].key]);
+		if (n > most) { most = n; slow = rec.parents[i].key; }
+	}
+	var out = null;
+	for (var i = 0; i < rec.parents.length; i++) {
+		var k = rec.parents[i].key;
+		if (k === slow || stepsToMature(m.plants[k]) >= most) continue;
+		(out = out || {})[k] = slow;
+	}
+	return out;
+}
+
+/**
+ * The odds a timed fast parent is mature while its slow parent is. Sown to
+ * mature with the slow one, it covers the slow window for its own window;
+ * if that is the shorter one it is then replanted and cycles freely for the
+ * rest. Against an immortal the slow window never closes, so the fast parent
+ * simply cycles.
+ */
+function timedOdds(m, fast, slow) {
+	var f = m.plants[fast], sp = m.plants[slow], q = matureOdds(f);
+	var lf = matureWindow(f), ls = matureWindow(sp);
+	if (ls === Infinity) return q;
+	if (lf >= ls) return 1;
+	return (lf + (ls - lf) * q) / ls;
+}
+
+/**
+ * Whether a timed fast parent may be sown now. Yes once a slow parent is
+ * mature, or will be by the time the fast one is; no while the slow one is
+ * further off. If no slow parent stands on the plot and none can be sown
+ * either - every tile drawn for it taken by something else - waiting would
+ * be forever, so the fast parent goes in.
+ */
+function timedSowOk(m, grid, tiles, fast, slow) {
+	var sp = m.plants[slow], soonest = Infinity, place = false;
+	for (var t = 0; t < tiles.length; t++) {
+		var x = tiles[t][0], y = tiles[t][1], tile = m.plot[y][x];
+		var p = plantOf(m, tile);
+		if (p && p.key === slow) {
+			if (tile[1] >= p.mature) return true;
+			soonest = Math.min(soonest, Math.ceil((matureAge(p) - tile[1]) / ageStep(p)));
+		} else if (!p && grid[y][x] === slow) place = true;
+	}
+	if (soonest === Infinity) return !place;
+	return soonest <= stepsToMature(m.plants[fast]);
 }
 
 function fmtPct(v) {
@@ -691,6 +775,19 @@ function guardedTiles(m, prot) {
 	return out;
 }
 
+/**
+ * The immortal plants on the plot: [{x, y, key}]. Nothing clears them, so a
+ * layout that draws something else on their tiles only pretends to plant it.
+ */
+function immortalTiles(m) {
+	var out = [], tiles = unlockedTiles(m);
+	for (var t = 0; t < tiles.length; t++) {
+		var x = tiles[t][0], y = tiles[t][1], p = plantOf(m, m.plot[y][x]);
+		if (p && p.immortal) out.push({x: x, y: y, key: p.key});
+	}
+	return out;
+}
+
 /** Puts the protected plants into a grid and keeps contagious species off their edges. */
 function enforceProtection(m, grid, prot, guard) {
 	for (var i = 0; i < prot.length; i++) grid[prot[i].y][prot[i].x] = prot[i].key;
@@ -846,22 +943,44 @@ var chanceCache = {};
  * few enough to enumerate exactly. The score of a state is the game's own
  * verdict on it: getMuts, then the same crowding-out share as ever.
  */
-function expectedChance(m, neighs, targetKey) {
+function expectedChance(m, neighs, targetKey, timing) {
 	var keys = [], k;
 	for (k in neighs) if (neighs[k] > 0) keys.push(k);
 	if (!keys.length) return 0;
-	keys.sort();
+	// A timed fast parent's odds depend on its slow parent, so slow parents
+	// are walked first.
+	keys.sort(function (a, b) {
+		var ta = timing && timing[a] ? 1 : 0, tb = timing && timing[b] ? 1 : 0;
+		return (ta - tb) || (a < b ? -1 : a > b ? 1 : 0);
+	});
 
 	var ck = targetKey + '|';
-	for (var i = 0; i < keys.length; i++) ck += keys[i] + neighs[keys[i]];
+	for (var i = 0; i < keys.length; i++) {
+		ck += keys[i] + neighs[keys[i]] + (timing && timing[keys[i]] ? '>' + timing[keys[i]] : '');
+	}
 	if (chanceCache[ck] !== undefined) return chanceCache[ck];
 
-	// Per species: the chance that exactly i of its copies are grown.
-	var weights = [];
-	for (i = 0; i < keys.length; i++) {
-		var n = neighs[keys[i]], q = matureOdds(m.plants[keys[i]]), w = [];
+	function binom(n, q) {
+		var w = [];
 		for (var j = 0; j <= n; j++) w[j] = choose(n, j) * Math.pow(q, j) * Math.pow(1 - q, n - j);
-		weights.push(w);
+		return w;
+	}
+
+	// Per species: the chance that exactly i of its copies are grown. A timed
+	// fast parent is grown only while its slow parent is: next to one, that
+	// is read off the state being walked; with its slow parent elsewhere on
+	// the plot, off the slow parent's own odds.
+	var weights = [], cond = [];
+	for (i = 0; i < keys.length; i++) {
+		var n = neighs[keys[i]], slow = timing && timing[keys[i]];
+		if (slow && neighs[slow] > 0) {
+			cond[i] = {slow: slow, on: binom(n, timedOdds(m, keys[i], slow)), off: binom(n, 0)};
+			weights.push(null);
+		} else if (slow) {
+			weights.push(binom(n, matureOdds(m.plants[slow]) * timedOdds(m, keys[i], slow)));
+		} else {
+			weights.push(binom(n, matureOdds(m.plants[keys[i]])));
+		}
 	}
 
 	var neighsM = {};
@@ -874,9 +993,10 @@ function expectedChance(m, neighs, targetKey) {
 			total += weight * landChance(m.getMuts(neighs, neighsM), targetKey);
 			return;
 		}
+		var w = weights[i] || (neighsM[cond[i].slow] > 0 ? cond[i].on : cond[i].off);
 		for (var j = 0; j <= neighs[keys[i]]; j++) {
 			neighsM[keys[i]] = j;
-			walk(i + 1, weight * weights[i][j]);
+			walk(i + 1, weight * w[j]);
 		}
 		neighsM[keys[i]] = 0;
 	})(0, 1);
@@ -885,14 +1005,14 @@ function expectedChance(m, neighs, targetKey) {
 	return total;
 }
 
-function scoreBreedPlan(m, grid, tiles, targetKey) {
+function scoreBreedPlan(m, grid, tiles, targetKey, timing) {
 	var total = 0;
 	for (var t = 0; t < tiles.length; t++) {
 		var x = tiles[t][0], y = tiles[t][1];
 		if (grid[y][x]) continue;                       // mutations land on empty tiles only
 		var neighs = neighbourhoodOf(m, grid, x, y);
 		if (!neighs) continue;
-		total += expectedChance(m, neighs, targetKey);
+		total += expectedChance(m, neighs, targetKey, timing);
 	}
 	return total;
 }
@@ -1006,32 +1126,37 @@ function climb(tiles, alphabet, score, start, maxPasses) {
  * neighbour of the tiles around it. The tiles on their edges are offered no
  * contagious species.
  */
-function planBreed(m, rec, prot) {
+function planBreed(m, rec, prot, stay) {
 	var tiles = unlockedTiles(m);
 	var species = [];
 	for (var i = 0; i < rec.parents.length; i++) species.push(rec.parents[i].key);
 
 	prot = prot || [];
 	var guard = guardedTiles(m, prot), fixed = {}, free = [];
-	for (var i = 0; i < prot.length; i++) fixed[prot[i].x + ',' + prot[i].y] = true;
+	// Plants that stay where they are whatever the layout says - immortals,
+	// which nothing ever clears - are fixed like the seedlings, without a guard.
+	var held = prot.concat(stay || []);
+	for (var i = 0; i < held.length; i++) fixed[held[i].x + ',' + held[i].y] = true;
 	for (var t = 0; t < tiles.length; t++) if (!fixed[tiles[t][0] + ',' + tiles[t][1]]) free.push(tiles[t]);
 
 	var full = [''].concat(species), safe = [''];
 	for (var i = 0; i < species.length; i++) if (!contagious(m, species[i])) safe.push(species[i]);
 	var alphabet = prot.length ? function (x, y) { return guard[x + ',' + y] ? safe : full; } : full;
-	var score = function (g) { return scoreBreedPlan(m, g, tiles, rec.target); };
+	var timing = timingFor(m, rec);
+	var score = function (g) { return scoreBreedPlan(m, g, tiles, rec.target, timing); };
 
 	var best = null;
 	var starts = seedGrids(tiles, species);
 	for (var s = 0; s < starts.length; s++) {
-		var out = climb(free, alphabet, score, enforceProtection(m, starts[s], prot, guard), 8);
+		var out = climb(free, alphabet, score, enforceProtection(m, starts[s], held, guard), 8);
 		if (!best || out.score > best.score) best = out;
 	}
 	return {
 		grid:  best.grid,
 		score: best.score,
 		key:   breedPlanKey(m, rec.target, rec),
-		label: 'Breeding ' + m.plants[rec.target].name
+		label: 'Breeding ' + m.plants[rec.target].name,
+		timing: timing
 	};
 }
 
@@ -1366,6 +1491,8 @@ function wantedPlanKey(m) {
 		// sprouting or being banked re-plans, and asks about clearing again.
 		var ps = protectKey(protectedTiles(m, d.protect));
 		if (d.nursery || !d.recipe) return 'breed:nursery' + ps;
+		// So are the immortals the layout is planned around.
+		if (IMMORTALS_FIXED) ps += protectKey(immortalTiles(m)).replace(':protect:', ':stay:');
 		return breedPlanKey(m, d.target, d.recipe) + ps;
 	}
 	if (S.mode === 'boost') return 'boost:' + S.objective + ':' + unlockedTiles(m).length;
@@ -1452,7 +1579,7 @@ function rebuildPlan(m, force) {
 			statusText = 'nursery: clearing the plot so meddleweed can sprout';
 			return plan;
 		}
-		plan = planBreed(m, d.recipe, prot);
+		plan = planBreed(m, d.recipe, prot, IMMORTALS_FIXED ? immortalTiles(m) : null);
 		plan.recipe = d.recipe;
 		plan.target = d.target;
 		plan.key = want;
@@ -1522,7 +1649,7 @@ function breedLayoutPlan() {
 }
 
 function rescorePlan(m, p) {
-	p.score = scoreBreedPlan(m, p.grid, unlockedTiles(m), p.target);
+	p.score = scoreBreedPlan(m, p.grid, unlockedTiles(m), p.target, p.timing);
 }
 
 /* ------------------------------------------------------------------ *
@@ -2301,12 +2428,15 @@ function runStep(m) {
 		return;
 	}
 
-	var budget = Game.cookies * S.maxSpendPct, spent = 0, planted = 0, short = 0, locked = 0;
+	var budget = Game.cookies * S.maxSpendPct, spent = 0, planted = 0, short = 0, locked = 0, timed = 0;
+	var timing = (S.mode === 'breed' && plan.timing) || null;
 	for (t = 0; t < tiles.length; t++) {
 		x = tiles[t][0]; y = tiles[t][1];
 		if (m.plot[y][x][0] > 0) continue;
 		var key = grid[y][x];
 		if (!key) continue;
+		// A fast parent waits until it would mature with its slow parent.
+		if (timing && timing[key] && !timedSowOk(m, grid, tiles, key, timing[key])) { timed++; continue; }
 		var want = m.plants[key];
 		// A drawn layout may name a seed ahead of the collection; its tile
 		// waits, and the status says so, until the seed is banked.
@@ -2318,15 +2448,145 @@ function runStep(m) {
 	}
 	statusText = planted ? ('planted ' + planted + (spent ? ' for ' + fmtCookies(spent) + ' cookies' : ''))
 		: (short ? 'waiting for cookies to fill ' + short + ' tiles' : 'layout is planted');
+	if (timed) {
+		var slowKey = null;
+		for (var fk in timing) { slowKey = timing[fk]; break; }
+		statusText += ' - ' + timed + (timed === 1 ? ' tile waits' : ' tiles wait') + ' to mature with the ' +
+			m.plants[slowKey].name;
+	}
 	if (locked) {
 		statusText += ' - ' + locked + (locked === 1 ? ' tile waits for a seed' : ' tiles wait for seeds') +
 			' you have not unlocked';
+	}
+	if (S.mode === 'breed') {
+		soilStep(m);
+		if (soilNote) statusText += ' - ' + soilNote;
 	}
 	var live = liveProtect(m, plan);
 	if (live.length && plan.target) {
 		statusText = 'protecting ' + protectText(m, live) + ', now breeding ' +
 			m.plants[plan.target].name + ' - ' + statusText;
 	}
+}
+
+/* ------------------------------------------------------------------ *
+ * Soil
+ *
+ * Soil changes nothing about a layout and a great deal about how fast it
+ * pays. Fertilizer steps every 3 minutes instead of 5, so parents come of
+ * age sooner; wood chips roll every empty tile's mutations three times a
+ * step. One is worth having while the parents grow and the other once they
+ * are grown, and the game lets you swap for free every 10 minutes. With the
+ * setting on, Breed asks which of the two lands more of the target over the
+ * next 10 minutes and presses the game's own soil button for it.
+ * ------------------------------------------------------------------ */
+
+var SOIL_HORIZON = 600;          // seconds: the game's cooldown between soil changes
+var SOIL_CHOICES = ['fertilizer', 'woodchips'];
+var soilWant = null;             // the soil Breed decided on at the last step
+var soilNote = '';               // what the status line says about it
+
+/**
+ * The target mutations a soil is expected to land in the next 10 minutes on
+ * the plot as it stands: every plant ages by its average step, each step
+ * reads which neighbours are grown, and each empty tile rolls once - three
+ * times on wood chips. Planting in the meantime is left out; it is the same
+ * under either soil.
+ */
+function soilYield(m, soilKey, targetKey) {
+	var soil = m.soils[soilKey], tick = soil.tick * 60;
+	var loops = soilKey === 'woodchips' ? 3 : 1;
+	var steps = SOIL_HORIZON / tick, tiles = unlockedTiles(m), total = 0;
+	for (var k = 1; k <= Math.ceil(steps); k++) {
+		var w = Math.min(1, steps - (k - 1));
+		// Who stands where at step k, and who is grown.
+		var at = [];
+		for (var y = 0; y < 6; y++) {
+			at[y] = [];
+			for (var x = 0; x < 6; x++) {
+				var p = plantOf(m, m.plot[y][x]);
+				if (!p || !m.isTileUnlocked(x, y)) { at[y][x] = null; continue; }
+				var age = m.plot[y][x][1] + ageStep(p) * k;
+				if (p.immortal) age = Math.min(age, p.mature + 1);
+				else if (age >= 100) { at[y][x] = null; continue; }
+				at[y][x] = {key: p.key, grown: age >= p.mature};
+			}
+		}
+		for (var t = 0; t < tiles.length; t++) {
+			var tx = tiles[t][0], ty = tiles[t][1];
+			if (m.plot[ty][tx][0]) continue;
+			var neighs = fillCounts(m, {}), neighsM = fillCounts(m, {}), any = 0;
+			for (var dy = -1; dy <= 1; dy++) {
+				for (var dx = -1; dx <= 1; dx++) {
+					if (!dx && !dy) continue;
+					var nx = tx + dx, ny = ty + dy;
+					if (nx < 0 || nx > 5 || ny < 0 || ny > 5 || !at[ny][nx]) continue;
+					any++;
+					neighs[at[ny][nx].key]++;
+					if (at[ny][nx].grown) neighsM[at[ny][nx].key]++;
+				}
+			}
+			if (!any) continue;
+			var c = landChance(m.getMuts(neighs, neighsM), targetKey);
+			if (c > 0) total += w * (1 - Math.pow(1 - c, loops));
+		}
+	}
+	return total;
+}
+
+/**
+ * The soil Breed wants, or null to leave the soil alone: the setting is off,
+ * the mode is not Breed, the plot is a nursery or stuck, or the farm is too
+ * small for either soil. When neither soil lands anything in the next ten
+ * minutes the parents are still growing, and fertilizer grows them fastest.
+ */
+function decideSoil(m) {
+	if (!S.autoSoil || S.mode !== 'breed') return null;
+	if (!plan || !plan.grid || plan.nursery || plan.stuck || !plan.target) return null;
+	var farms = m.parent ? m.parent.amount : 0, best = null, bestYield = -1, yields = {};
+	for (var i = 0; i < SOIL_CHOICES.length; i++) {
+		var soil = m.soils[SOIL_CHOICES[i]];
+		if (!soil || farms < soil.req) continue;
+		var y = soilYield(m, SOIL_CHOICES[i], plan.target);
+		yields[SOIL_CHOICES[i]] = y;
+		// Ties go to the soil already in place, then to the first listed.
+		if (y > bestYield + 1e-12 || (Math.abs(y - bestYield) <= 1e-12 && soil.id === m.soil)) {
+			best = SOIL_CHOICES[i]; bestYield = y;
+		}
+	}
+	if (!best) return {soil: null, why: 'needs ' + m.soils.fertilizer.req + ' farms for fertilizer'};
+	return {soil: best, yields: yields,
+		why: bestYield > 0 ? 'parents mature' : 'no parent mature yet'};
+}
+
+/**
+ * Switches to the decided soil if the game allows it right now. The click
+ * goes to the game's own soil button, which runs every check the game makes
+ * (frozen garden, same soil, cooldown, farm count) and keeps its panel in
+ * step; the mod only reads back whether it took.
+ */
+function applySoil(m) {
+	if (!soilWant || !S.autoSoil || S.mode !== 'breed') return false;
+	var soil = m.soils[soilWant];
+	if (!soil || m.soil === soil.id || m.freeze || m.nextSoil > Date.now()) return false;
+	if (!m.parent || m.parent.amount < soil.req) return false;
+	var el = (typeof l === 'function') ? l('gardenSoil-' + soil.id) : document.getElementById('gardenSoil-' + soil.id);
+	if (!el || typeof el.click !== 'function') return false;
+	el.click();
+	return m.soil === soil.id;
+}
+
+/** Runs once a step in Breed: decide, switch if allowed, and say so. */
+function soilStep(m) {
+	soilNote = '';
+	var d = decideSoil(m);
+	soilWant = d && d.soil;
+	if (!d) return;
+	if (!d.soil) { soilNote = 'soil: ' + d.why; return; }
+	var name = m.soils[d.soil].name.toLowerCase();
+	if (m.soil === m.soils[d.soil].id || applySoil(m)) { soilNote = 'soil: ' + name + ' (' + d.why + ')'; return; }
+	var wait = Math.max(0, Math.ceil((m.nextSoil - Date.now()) / 60000));
+	soilNote = 'soil: ' + name + ' next (' + d.why + ')' + (wait ? ', in ' + wait + ' min' : '');
 }
 
 /* ------------------------------------------------------------------ *
@@ -2707,6 +2967,7 @@ var HELP = {
 	setClearNow:'Uproot a plant the layout does not want as soon as it sprouts, instead of letting it mature first. Without this, a banked fungus that spreads into a mutation slot holds it until it matures - and seeds its neighbours meanwhile. Only species you have banked: a new one is still left to ripen, and the layout\'s own plants, immortals and weeds are never touched.',
 	setWeeds: 'Uproot meddleweed the layout has no use for - but only once it has ripened, because the fungus spore it drops when pulled scales with its age.',
 	setAsk:   'Ask before uprooting anything that would otherwise keep growing. Turn it off and the assistant clears straight through.',
+	setSoil:  'Breed mode only: switch to fertilizer while the parents are still growing (a step every 3 minutes) and to wood chips once they are mature (mutations rolled 3 times a step), whichever is expected to land more of the target over the next 10 minutes. It uses the game\'s own soil buttons, so the 10-minute cooldown and the farm requirement (50 for fertilizer, 300 for wood chips) apply. Off by default: without it your soil is never changed. Leaving Breed or turning this off does not switch back.',
 	tabLayouts:'Draw your own layouts with any seed and keep as many as you like. A layout made for a breeding recipe can be used for breeding in place of the assistant\'s, and any layout can be grown as drawn in Plant mode.',
 	library:  'Your own layouts first, then the assistant\'s breeding layout for every seed. Click a name to open it in the editor. A layout made for a recipe can be put to use for breeding; any layout can be marked with Plant this for Plant mode to grow.',
 	editor:   'Pick a seed in the Brush beside the grid, then click tiles to paint them. Every click is kept at once - there is nothing to save. Blank squares are tiles your farm level has not unlocked yet.',
@@ -2820,8 +3081,8 @@ function injectCSS() {
 /**
  * The Settings view: the toggles in SETTINGS_META, filed under their groups,
  * each with its help text written out under the label - on a page of its
- * own there is room to say what a switch does, not only on hover. The hover
- * stays for players who have learnt to reach for it everywhere else.
+ * own there is room to say what a switch does, not only on hover. So the rows
+ * carry no hover: it would only repeat the text already on screen.
  */
 function settingsTabHTML() {
 	var groups = [], byGroup = {};
@@ -2837,7 +3098,7 @@ function settingsTabHTML() {
 		html += '<div class="ggSetGroup"><div class="ggSubHead">' + groups[j] + '</div>';
 		for (var k = 0; k < byGroup[groups[j]].length; k++) {
 			var meta = byGroup[groups[j]][k];
-			html += '<div class="ggSetItem"' + tip(meta.help) + '>' +
+			html += '<div class="ggSetItem">' +
 				// The real checkbox keeps the state and fires the change the
 				// panel listens for; the switch is its drawn face, a label for
 				// it, so a click on the switch or the text flips the box.
@@ -2882,7 +3143,7 @@ function wipeData(m) {
 	clearDecision = {};
 	virtGrids = {};
 	libSel = ''; libVirt = ''; brush = null; dialog = null; libNote = '';
-	plan = null; lastStep = -1; lastSoil = null; seedGridKey = '';
+	plan = null; lastStep = -1; lastSoil = null; seedGridKey = ''; soilWant = null; soilNote = '';
 	statusText = 'mod data reset';
 	showWipeConfirm = false;
 	if (m) rebuildPlan(m, true);
@@ -3849,6 +4110,22 @@ function onLogic() {
 
 	// M.nextStep is the timestamp of the next garden step, so it changing is
 	// the one reliable signal that a step just happened.
+	// A soil decided on at the last step goes in as soon as the cooldown
+	// allows, not a whole step later.
+	if (soilWant && m.soil !== m.soils[soilWant].id && m.nextSoil <= Date.now()) {
+		try {
+			if (applySoil(m)) {
+				// The status line was written at the last step, when this soil
+				// was still waiting for the cooldown; say what is true now.
+				var note = 'soil: ' + m.soils[soilWant].name.toLowerCase() + ' (switched)';
+				statusText = soilNote && statusText.indexOf(soilNote) >= 0
+					? statusText.replace(soilNote, note) : statusText + ' - ' + note;
+				soilNote = note;
+			}
+		}
+		catch (err) { console.error('[Grandpa\'s Greenhouse] soil switch failed:', err); }
+	}
+
 	var stepped = (m.nextStep !== lastStep);
 	if (!stepped) {
 		// Nothing the panel shows changes faster than its countdown's whole
@@ -3883,6 +4160,7 @@ function onReset() {
 	plan = null;
 	lastStep = -1;
 	lastSoil = null;
+	soilWant = null;
 	statusText = 'reset - waiting for the garden';
 }
 
@@ -3917,7 +4195,14 @@ Game.registerMod(MOD_ID, {
 	getDrops:    function () { var m = garden(); return m ? ensureDrops(m) : null; },
 	getRecipe:   function (key) { var m = garden(); return m ? bestRecipeFor(m, key) : null; },
 	getPlan:     function () { return plan; },
-	scoreBreedGrid: function (grid, key) { var m = garden(); return m ? scoreBreedPlan(m, grid, unlockedTiles(m), key) : 0; },
+	scoreBreedGrid: function (grid, key) {
+		var m = garden();
+		return m ? scoreBreedPlan(m, grid, unlockedTiles(m), key, plan && plan.target === key ? plan.timing : null) : 0;
+	},
+	getSoilDecision: function () { var m = garden(); return m ? decideSoil(m) : null; },
+	getSoilYield: function (soil, key) { var m = garden(); return m ? soilYield(m, soil, key) : 0; },
+	setTimedSowing: function (on) { TIMED_SOWING = !!on; plan = null; chanceCache = {}; },
+	setImmortalsFixed: function (on) { IMMORTALS_FIXED = !!on; plan = null; },
 	getSettings: function () { return S; },
 	getStats:    function () { return stats; },
 	getStatus:   function () { return statusText; },

@@ -94,6 +94,38 @@ bottleneck, another copy of *it* raises the chance of an overlap far more than
 another copy of the quick one, which a fully-grown snapshot cannot see, because
 in a snapshot three is three.
 
+### Timed sowing
+
+Scoring the overlap honestly only shows how rarely it happens; the sowing can
+also make it happen more. A parent that matures faster than the slowest parent
+of the recipe now waits: it is sown when it will come of age about when the slow
+one does, instead of the moment its tile frees up. For queenbeet that is
+chocoroot (grown about 6 steps after planting) waiting for bakeberry (about 33),
+where before it spent most of its life mature next to bakeberries that were
+not. While it waits the status line says so (`7 tiles wait to mature with the
+Bakeberry`). Once a slow parent is mature - or is an immortal, which stays
+mature - the fast one goes straight in.
+
+The score follows the sowing: a timed parent is counted grown only while its
+slow parent is. Sown in step, it covers the slow window for as long as its own
+window lasts; if that is the shorter one it is replanted and cycles freely for
+the rest.
+
+On the benchmark below, timed sowing reaches 31.3 of 34 against 30.9 without
+it (`node moddev/bench.js 3000 20 untimed`), and gets there faster: 15 species
+by step 569 instead of 828, 25 by step 1038 instead of 1299.
+
+### Immortals are planned around
+
+Nothing ever clears an immortal, so a layout that draws a parent on an
+elderwort's tile only pretends to plant it. Breed layouts used to ignore what
+already stood on the plot, and on one benchmark seed every chocoroot tile of the
+Drowsyfern layout sat on elderwort left over from earlier layouts: the recipe
+could never land, and that seed stopped at 24 (`LOOSE_IMMORTALS=1 node
+moddev/bench.js 3000 20` still runs the old planner). Immortals on the plot are now
+fixed tiles in the layout - counted as neighbours, never drawn over - and a new
+one re-plans.
+
 ### The margin before a plant withers is measured in steps
 
 A plant dies at 100, so one worth keeping is taken shortly before that. Measured
@@ -181,25 +213,26 @@ node moddev/bench.js 3000 20
 
                 seeds unlocked of 34
   Tend mode                     6.8
-  Breed mode                   30.3    (per seed: 32, 29, 14, 32, 32, 32, 33,
-                                        31, 31, 30, 31, 31, 31, 29, 31, 32,
-                                        30, 32, 30, 32)
+  Breed mode                   31.3    (per seed: 32, 31, 32, 32, 32, 28, 33,
+                                        32, 31, 31, 31, 30, 32, 31, 32, 31,
+                                        30, 32, 31, 31)
 
   Breed, steps to reach N species (every seed)
-   5 by step 159     10 by step 476
+   5 by step 157     10 by step 446     15 by step 569
+  20 by step 767     25 by step 1038
 ```
 
-The 14 is real and is not the layout planner: on that seed immortal elderwort
-end up scattered across the plot, the nursery needs bare tiles with no
-neighbours at all, and neither condition can give - so the assistant says it is
-stuck rather than wait for a weed that can never sprout. One seed in twenty, and
-a known hole.
+Until layouts were planned around immortals (see above), one seed in twenty
+stopped at 14: elderwort scattered across the plot by earlier layouts left the
+nursery no tile without neighbours, and the assistant said it was stuck. That
+seed now reaches 32. The stuck state itself still exists - a plot walled off by
+immortals cannot grow a weed - but no seed in this run reaches it.
 
 Tend is not a strawman - it harvests everything mature, which is what banks a
 seed. It still finds only six, because the tree needs specific parents adjacent
 in specific counts, and left to itself the plot never arranges them.
 
-It plateaus around 30 of 34. The last few - Everdaisy (three mature tidygrass
+It plateaus around 31 of 34. The last few - Everdaisy (three mature tidygrass
 *and* three mature elderwort at once, 0.2%), Queenbeet lump (eight mature
 queenbeets around one tile, 0.1%), Shriekbulb, Ichorpuff - are rare enough to
 want a dedicated plot and patience. It keeps working on them; do not expect all
@@ -474,8 +507,8 @@ uprooting, so the question and the action cannot drift apart.
 
 ## Settings
 
-The **Settings** tab is a page of its own: six slide switches filed under
-four groups - Harvesting, Planting, Weeds and Safety - each with its help text
+The **Settings** tab is a page of its own: seven slide switches filed under
+five groups - Harvesting, Planting, Weeds, Safety and Soil - each with its help text
 written out underneath, and a line naming the mode they are acting on right
 now.
 
@@ -487,6 +520,34 @@ now.
 | Clear unwanted growth immediately | off | Takes a banked plant the layout does not want as soon as it sprouts, not once it matures. Unbanked species, the layout's own plants, immortals and weeds are never touched. |
 | Uproot ripe meddleweed the layout does not want | on | Weeds the plan needs are kept, and none are pulled before they ripen. |
 | Ask before uprooting plants that stand in the way of the layout | on | The confirmation above. Turn it off and the assistant clears straight through, the way it used to. |
+| Switch soil automatically | off | Breed only: fertilizer while the parents grow, wood chips once they are grown (see below). Without it your soil is never changed. |
+
+### Switching soil automatically
+
+Soil changes nothing about a layout and a lot about how fast it pays.
+Fertilizer steps every 3 minutes instead of 5, so parents come of age sooner;
+wood chips roll every empty tile's mutations three times a step. The first is
+what you want while the parents grow, the second once they are grown - and the
+game lets you swap for free every 10 minutes.
+
+With **Switch soil automatically** on, Breed works out, once a step, how many
+of the target each soil is expected to land in the next 10 minutes on the plot
+as it stands: every plant ages by its average step, each step reads which
+neighbours are grown, and each empty tile rolls once, or three times on wood
+chips. It picks the soil with more; when neither lands anything the parents are
+still growing, and it picks fertilizer. With the cooldown over it presses the
+game's own soil button, so the game makes every check it always makes and its
+panel shows the right soil. While the cooldown runs, the status line says
+which soil is next.
+
+- **Only Breed switches soil**, and only on a breeding layout - not while the
+  plot is a weed nursery or stuck. Boost, Plant, Unlocks and Tend never touch
+  it, because fertilizer and wood chips cut passive plant effects.
+- **Leaving Breed or turning the setting off does not switch back.** The soil
+  stays where it is; change it by hand if you want another.
+- **The farm requirement applies**: fertilizer needs 50 farms and wood chips
+  300. With 50 to 299 it uses fertilizer only; below 50 it leaves the soil
+  alone and says why.
 
 There is no Re-plan button: the plan is worked out again by itself when the
 plot grows or you change soil.
@@ -590,7 +651,8 @@ worth up to three species.
   happens in between.
 - Wood chips triple spreading and mutation, which is what you want while
   breeding. Clay adds 25% to passive effects, which is what you want for a boost
-  garden. The assistant does not change your soil for you.
+  garden. The assistant only changes your soil if you turn on "Switch soil
+  automatically", and then only in Breed.
 - Sell your garden before ascending if you care about the plants: the plot
   resets and unsold stock is simply gone.
 - `info.txt` sets `AllowSteamAchievs: 1`, so achievements keep unlocking. Set it

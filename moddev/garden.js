@@ -84,6 +84,12 @@ function makeDOM() {
 			// handlers (the hover tooltip) with a hand-made event.
 			listeners: {},
 			addEventListener: function (type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+			// A click runs the handlers the game attached with AddEvent - the
+			// soil buttons, which the mod presses rather than reimplements.
+			click: function () {
+				var fns = this.listeners.click || [];
+				for (var i = 0; i < fns.length; i++) fns[i].call(this, {});
+			},
 			setAttribute: function (k, v) { this[k] = v; },
 			getAttribute: function (k) { return typeof this[k] === 'string' ? this[k] : null; },
 			closest: function () { return null; },
@@ -210,7 +216,7 @@ function boot(opts) {
 		loc: function (s, args) { return String(s); },
 		cap: function (s) { return String(s); },
 		FindLocStringByPart: function (s) { return String(s); },
-		AddEvent: function () {},
+		AddEvent: function (el, ev, fn) { if (el && el.addEventListener) el.addEventListener(ev, fn); },
 		PlaySound: function () {},
 		Beautify: function (n) { return String(Math.round(n)); },
 		LBeautify: function (n) { return String(Math.round(n)); },
