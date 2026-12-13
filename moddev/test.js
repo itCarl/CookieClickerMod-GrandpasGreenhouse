@@ -3534,6 +3534,66 @@ function sowAll(sb, age) {
 	eq('the nursery does not touch the soil', soilKey(sb), 'dirt');
 })();
 
+/* ------------------------------------------------------------------ *
+ * 16. Immortals on the plot are planned around (GG-3)
+ *
+ * Nothing clears an immortal, so a layout that draws a parent on its tile
+ * never gets that parent - on one benchmark seed every chocoroot tile of a
+ * drowsyfern layout sat on elderwort and the recipe could never land.
+ * ------------------------------------------------------------------ */
+console.log('\nimmortals on the plot');
+
+(function () {
+	var sb = queenbeetPlot(701);
+	var before = sb.mod.getPlan(), spots = [];
+	for (var y = 0; y < 6 && spots.length < 3; y++) for (var x = 0; x < 6 && spots.length < 3; x++) {
+		if (before.grid[y][x] === 'chocoroot' || before.grid[y][x] === 'bakeberry') spots.push([x, y]);
+	}
+	sb.unlock(['elderwort']);
+	spots.forEach(function (s) { sb.plant('elderwort', s[0], s[1], 95); });
+	sb.mod.runStepNow();
+	var plan = sb.mod.getPlan();
+	ok('an elderwort appearing re-plans', plan.key !== before.key);
+	var held = 0;
+	spots.forEach(function (s) { if (plan.grid[s[1]][s[0]] === 'elderwort') held++; });
+	eq('its tiles hold the elderwort in the layout', held, spots.length);
+	var parents = 0;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		var t = sb.M.plot[y][x];
+		if (t[0] && sb.M.plantsById[t[0] - 1].immortal &&
+			(plan.grid[y][x] === 'chocoroot' || plan.grid[y][x] === 'bakeberry')) parents++;
+	}
+	eq('no parent is ever planned on an immortal', parents, 0);
+	ok('the layout still has both parents', countInGrid(plan.grid, 'chocoroot') > 0 && countInGrid(plan.grid, 'bakeberry') > 0);
+	eq('and the elderwort is still there', countOnPlot(sb, 'elderwort'), spots.length);
+})();
+
+(function () {
+	// A wall of elderwort over every tile the old layout used for a parent:
+	// the recipe still gets parents, on the free tiles.
+	var sb = queenbeetPlot(702);
+	var before = sb.mod.getPlan();
+	sb.unlock(['elderwort']);
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		if (before.grid[y][x] === 'chocoroot') sb.plant('elderwort', x, y, 95);
+	}
+	sb.mod.replan();
+	var plan = sb.mod.getPlan();
+	ok('chocoroot moves to tiles it can actually have (' + countInGrid(plan.grid, 'chocoroot') + ')',
+		countInGrid(plan.grid, 'chocoroot') > 0);
+	ok('and the layout still scores', plan.score > 0, 'score ' + plan.score);
+})();
+
+(function () {
+	// The library defaults are about the recipe, not today's plot.
+	var sb = queenbeetPlot(703);
+	sb.unlock(['elderwort']);
+	sb.plant('elderwort', 0, 0, 95);
+	sb.mod.replan();
+	ok('the plan key names the elderwort', /:stay:elderwort@0,0/.test(sb.mod.getPlan().key), sb.mod.getPlan().key);
+	ok('a linked layout still links by the recipe key', !/:stay:/.test(sb.mod.getPlan().recipeKey));
+})();
+
 /* ------------------------------------------------------------------ */
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -276,6 +276,7 @@ function matureOdds(p) {
 
 // Off only if the benchmark ever says timing costs discoveries.
 var TIMED_SOWING = true;
+var IMMORTALS_FIXED = true;
 
 /** Steps from sowing to maturity, on average. */
 function stepsToMature(p) { return Math.ceil(matureAge(p) / ageStep(p)); }
@@ -774,6 +775,19 @@ function guardedTiles(m, prot) {
 	return out;
 }
 
+/**
+ * The immortal plants on the plot: [{x, y, key}]. Nothing clears them, so a
+ * layout that draws something else on their tiles only pretends to plant it.
+ */
+function immortalTiles(m) {
+	var out = [], tiles = unlockedTiles(m);
+	for (var t = 0; t < tiles.length; t++) {
+		var x = tiles[t][0], y = tiles[t][1], p = plantOf(m, m.plot[y][x]);
+		if (p && p.immortal) out.push({x: x, y: y, key: p.key});
+	}
+	return out;
+}
+
 /** Puts the protected plants into a grid and keeps contagious species off their edges. */
 function enforceProtection(m, grid, prot, guard) {
 	for (var i = 0; i < prot.length; i++) grid[prot[i].y][prot[i].x] = prot[i].key;
@@ -1112,14 +1126,17 @@ function climb(tiles, alphabet, score, start, maxPasses) {
  * neighbour of the tiles around it. The tiles on their edges are offered no
  * contagious species.
  */
-function planBreed(m, rec, prot) {
+function planBreed(m, rec, prot, stay) {
 	var tiles = unlockedTiles(m);
 	var species = [];
 	for (var i = 0; i < rec.parents.length; i++) species.push(rec.parents[i].key);
 
 	prot = prot || [];
 	var guard = guardedTiles(m, prot), fixed = {}, free = [];
-	for (var i = 0; i < prot.length; i++) fixed[prot[i].x + ',' + prot[i].y] = true;
+	// Plants that stay where they are whatever the layout says - immortals,
+	// which nothing ever clears - are fixed like the seedlings, without a guard.
+	var held = prot.concat(stay || []);
+	for (var i = 0; i < held.length; i++) fixed[held[i].x + ',' + held[i].y] = true;
 	for (var t = 0; t < tiles.length; t++) if (!fixed[tiles[t][0] + ',' + tiles[t][1]]) free.push(tiles[t]);
 
 	var full = [''].concat(species), safe = [''];
@@ -1131,7 +1148,7 @@ function planBreed(m, rec, prot) {
 	var best = null;
 	var starts = seedGrids(tiles, species);
 	for (var s = 0; s < starts.length; s++) {
-		var out = climb(free, alphabet, score, enforceProtection(m, starts[s], prot, guard), 8);
+		var out = climb(free, alphabet, score, enforceProtection(m, starts[s], held, guard), 8);
 		if (!best || out.score > best.score) best = out;
 	}
 	return {
@@ -1474,6 +1491,8 @@ function wantedPlanKey(m) {
 		// sprouting or being banked re-plans, and asks about clearing again.
 		var ps = protectKey(protectedTiles(m, d.protect));
 		if (d.nursery || !d.recipe) return 'breed:nursery' + ps;
+		// So are the immortals the layout is planned around.
+		if (IMMORTALS_FIXED) ps += protectKey(immortalTiles(m)).replace(':protect:', ':stay:');
 		return breedPlanKey(m, d.target, d.recipe) + ps;
 	}
 	if (S.mode === 'boost') return 'boost:' + S.objective + ':' + unlockedTiles(m).length;
@@ -1560,7 +1579,7 @@ function rebuildPlan(m, force) {
 			statusText = 'nursery: clearing the plot so meddleweed can sprout';
 			return plan;
 		}
-		plan = planBreed(m, d.recipe, prot);
+		plan = planBreed(m, d.recipe, prot, IMMORTALS_FIXED ? immortalTiles(m) : null);
 		plan.recipe = d.recipe;
 		plan.target = d.target;
 		plan.key = want;
@@ -4174,6 +4193,7 @@ Game.registerMod(MOD_ID, {
 	getSoilDecision: function () { var m = garden(); return m ? decideSoil(m) : null; },
 	getSoilYield: function (soil, key) { var m = garden(); return m ? soilYield(m, soil, key) : 0; },
 	setTimedSowing: function (on) { TIMED_SOWING = !!on; plan = null; chanceCache = {}; },
+	setImmortalsFixed: function (on) { IMMORTALS_FIXED = !!on; plan = null; },
 	getSettings: function () { return S; },
 	getStats:    function () { return stats; },
 	getStatus:   function () { return statusText; },

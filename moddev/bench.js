@@ -26,6 +26,7 @@ function run(seed, mode) {
 	sb.M.getUnlockedN();
 
 	if (UNTIMED) mod.setTimedSowing(false);
+	if (process.env.LOOSE_IMMORTALS) mod.setImmortalsFixed(false);
 	mod.setMode(mode);
 	mod.setTarget('');
 
