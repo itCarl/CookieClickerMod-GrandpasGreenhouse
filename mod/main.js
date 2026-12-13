@@ -487,9 +487,10 @@ function unblockCount(m, key) {
  * never farms. Scoring by chance x what the seed unblocks fixes that - a 1%
  * seed that opens four others beats a 5% dead end.
  */
-function bestTarget(m) {
+function bestTarget(m, secured) {
 	var missing = lockedSeeds(m), best = null, bestScore = 0;
 	for (var i = 0; i < missing.length; i++) {
+		if (secured && secured[missing[i]]) continue;
 		var rec = bestRecipeFor(m, missing[i]);
 		if (!rec) continue;
 		var score = rec.chance * (1 + unblockCount(m, missing[i]));
@@ -578,13 +579,38 @@ function nurseryCapacity(m) {
 function decideBreed(m) {
 	if (!lockedSeeds(m).length) return {done: true};
 
-	// An explicit pick from the dropdown is obeyed, nursery or not.
-	if (S.target && m.plants[S.target] && !m.plants[S.target].unlocked) {
+	// A seedling of the target already on the plot is that seed secured: it
+	// only has to ripen, and every further copy the layout rolls is worth
+	// nothing. So the species is set aside and the decision is taken again for
+	// the rest of the collection - repeatedly, should the next pick have a
+	// seedling of its own. Nothing is remembered between steps: if the
+	// seedling is lost before it is banked, it is simply no longer on the plot
+	// and the species is the target again.
+	var growing = seedlingsOnPlot(m), secured = {}, protect = [];
+	var d = decideFor(m, secured);
+	while (d.target && growing[d.target]) {
+		secured[d.target] = 1;
+		protect.push(d.target);
+		var next = decideFor(m, secured);
+		// Nothing left to work towards besides the seedlings themselves: keep
+		// the layout that bred the last one rather than call the plot stuck.
+		if (next.stuck) break;
+		d = next;
+	}
+	if (protect.length) d.protect = protect;
+	return d;
+}
+
+/** decideBreed for the collection minus the species in `secured`. */
+function decideFor(m, secured) {
+	// An explicit pick from the dropdown is obeyed, nursery or not - until a
+	// seedling of it is on the plot.
+	if (S.target && m.plants[S.target] && !m.plants[S.target].unlocked && !secured[S.target]) {
 		var rec = bestRecipeFor(m, S.target);
 		if (rec) return {target: S.target, recipe: rec};
 	}
 
-	var bt = bestTarget(m);
+	var bt = bestTarget(m, secured);
 	var ns = nurseryScore(m);
 	if (ns > bt.score) return {nursery: true};
 	if (!bt.key) {
@@ -608,6 +634,99 @@ function decideBreed(m) {
 /** The seed the panel should show as the current goal, if there is one. */
 function suggestTarget(m) {
 	return bestTarget(m).key;
+}
+
+/** Every species not banked yet that stands on the plot: {key: true}. */
+function seedlingsOnPlot(m) {
+	var out = {}, tiles = unlockedTiles(m);
+	for (var t = 0; t < tiles.length; t++) {
+		var p = plantOf(m, m.plot[tiles[t][1]][tiles[t][0]]);
+		if (p && !p.unlocked) out[p.key] = true;
+	}
+	return out;
+}
+
+/**
+ * The plants of the secured species, where they stand: [{x, y, key}]. These
+ * tiles are fixed in the next layout - never sown over, never cleared - and
+ * guarded until the plant is banked.
+ */
+function protectedTiles(m, keys) {
+	var out = [], tiles = unlockedTiles(m), want = {};
+	for (var i = 0; i < (keys || []).length; i++) want[keys[i]] = true;
+	for (var t = 0; t < tiles.length; t++) {
+		var x = tiles[t][0], y = tiles[t][1], p = plantOf(m, m.plot[y][x]);
+		if (p && !p.unlocked && want[p.key]) out.push({x: x, y: y, key: p.key});
+	}
+	return out;
+}
+
+/**
+ * Whether a species spreads into its neighbours. Read off the game's own
+ * table (M.plantContam, built from each plant's contam rate) rather than
+ * named here: meddleweed, crumbspore and doughshroom today.
+ */
+function contagious(m, key) {
+	return !!(m.plantContam && m.plantContam[key]);
+}
+
+/**
+ * The tiles sharing an edge with a protected plant that can be infected:
+ * {'x,y': true}. The game only contaminates in the four cardinal directions,
+ * only from a mature plant, and never a plant flagged noContam - so a
+ * contagious plant on one of these tiles is what could turn the seedling
+ * into something else before it is banked.
+ */
+function guardedTiles(m, prot) {
+	var out = {};
+	for (var i = 0; i < prot.length; i++) {
+		if (m.plants[prot[i].key].noContam) continue;
+		var dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+		for (var d = 0; d < 4; d++) {
+			var x = prot[i].x + dirs[d][0], y = prot[i].y + dirs[d][1];
+			if (x < 0 || x > 5 || y < 0 || y > 5 || !m.isTileUnlocked(x, y)) continue;
+			out[x + ',' + y] = true;
+		}
+	}
+	return out;
+}
+
+/** Puts the protected plants into a grid and keeps contagious species off their edges. */
+function enforceProtection(m, grid, prot, guard) {
+	for (var i = 0; i < prot.length; i++) grid[prot[i].y][prot[i].x] = prot[i].key;
+	for (var k in guard) {
+		var xy = k.split(','), x = +xy[0], y = +xy[1];
+		if (grid[y][x] && contagious(m, grid[y][x])) grid[y][x] = '';
+	}
+	return grid;
+}
+
+/**
+ * The protected plants still standing and still unbanked. The plan is
+ * rebuilt on the next look, so for the rest of the step that banks a
+ * seedling its list is out of date.
+ */
+function liveProtect(m, p) {
+	var out = [], prot = (p && p.protect) || [];
+	for (var i = 0; i < prot.length; i++) {
+		var q = plantOf(m, m.plot[prot[i].y][prot[i].x]);
+		if (q && q.key === prot[i].key && !q.unlocked) out.push(prot[i]);
+	}
+	return out;
+}
+
+/** 'the Bakeberry seedling' or 'the Bakeberry and Duketater seedlings', for the status line. */
+function protectText(m, prot) {
+	var names = [], seen = {};
+	for (var i = 0; i < prot.length; i++) {
+		if (seen[prot[i].key]) continue;
+		seen[prot[i].key] = true;
+		names.push(m.plants[prot[i].key].name);
+	}
+	if (!names.length) return '';
+	var last = names.pop();
+	return 'the ' + (names.length ? names.join(', ') + ' and ' + last + ' seedlings' :
+		last + (prot.length > 1 ? ' seedlings' : ' seedling'));
 }
 
 function recipeText(m, rec) {
@@ -855,7 +974,8 @@ function seedGrids(tiles, species) {
  * Hill climbing over one tile at a time. The plot is at most 36 tiles and the
  * alphabet is at most three symbols (empty plus two parents), so this converges
  * in a handful of passes and there is nothing to be gained from anything
- * cleverer.
+ * cleverer. The alphabet may be a function of the tile, for tiles some species
+ * may not stand on.
  */
 function climb(tiles, alphabet, score, start, maxPasses) {
 	var grid = cloneGrid(start), best = score(grid);
@@ -864,11 +984,12 @@ function climb(tiles, alphabet, score, start, maxPasses) {
 		for (var t = 0; t < tiles.length; t++) {
 			var x = tiles[t][0], y = tiles[t][1];
 			var was = grid[y][x], bestCand = was, bestScore = best;
-			for (var a = 0; a < alphabet.length; a++) {
-				if (alphabet[a] === was) continue;
-				grid[y][x] = alphabet[a];
+			var alpha = (typeof alphabet === 'function') ? alphabet(x, y) : alphabet;
+			for (var a = 0; a < alpha.length; a++) {
+				if (alpha[a] === was) continue;
+				grid[y][x] = alpha[a];
 				var sc = score(grid);
-				if (sc > bestScore + 1e-12) { bestScore = sc; bestCand = alphabet[a]; }
+				if (sc > bestScore + 1e-12) { bestScore = sc; bestCand = alpha[a]; }
 			}
 			grid[y][x] = bestCand;
 			if (bestCand !== was) { best = bestScore; improved = true; }
@@ -878,18 +999,32 @@ function climb(tiles, alphabet, score, start, maxPasses) {
 	return {grid:grid, score:best};
 }
 
-function planBreed(m, rec) {
+/**
+ * `prot` lists plants already on the plot that the layout has to work around
+ * - seedlings of a secured species. Their tiles are fixed: the climb never
+ * changes them, but they are in the grid, so the score counts each one as a
+ * neighbour of the tiles around it. The tiles on their edges are offered no
+ * contagious species.
+ */
+function planBreed(m, rec, prot) {
 	var tiles = unlockedTiles(m);
 	var species = [];
 	for (var i = 0; i < rec.parents.length; i++) species.push(rec.parents[i].key);
 
-	var alphabet = [''].concat(species);
+	prot = prot || [];
+	var guard = guardedTiles(m, prot), fixed = {}, free = [];
+	for (var i = 0; i < prot.length; i++) fixed[prot[i].x + ',' + prot[i].y] = true;
+	for (var t = 0; t < tiles.length; t++) if (!fixed[tiles[t][0] + ',' + tiles[t][1]]) free.push(tiles[t]);
+
+	var full = [''].concat(species), safe = [''];
+	for (var i = 0; i < species.length; i++) if (!contagious(m, species[i])) safe.push(species[i]);
+	var alphabet = prot.length ? function (x, y) { return guard[x + ',' + y] ? safe : full; } : full;
 	var score = function (g) { return scoreBreedPlan(m, g, tiles, rec.target); };
 
 	var best = null;
 	var starts = seedGrids(tiles, species);
 	for (var s = 0; s < starts.length; s++) {
-		var out = climb(tiles, alphabet, score, starts[s], 8);
+		var out = climb(free, alphabet, score, enforceProtection(m, starts[s], prot, guard), 8);
 		if (!best || out.score > best.score) best = out;
 	}
 	return {
@@ -1213,6 +1348,13 @@ function breedPlanKey(m, target, rec) {
 	return 'breed:' + target + ':' + parentsKey(rec.parents) + ':' + unlockedTiles(m).length;
 }
 
+function protectKey(prot) {
+	if (!prot.length) return '';
+	var parts = [];
+	for (var i = 0; i < prot.length; i++) parts.push(prot[i].key + '@' + prot[i].x + ',' + prot[i].y);
+	return ':protect:' + parts.sort().join(';');
+}
+
 function wantedPlanKey(m) {
 	if (S.mode === 'breed') {
 		var d = decideBreed(m);
@@ -1220,8 +1362,11 @@ function wantedPlanKey(m) {
 		// Capacity is part of the key so a hand-harvested immortal, or anything
 		// else that frees a corner, triggers a re-plan on the next step.
 		if (d.stuck) return 'breed:stuck:' + unlockedTiles(m).length + ':' + nurseryCapacity(m);
-		if (d.nursery || !d.recipe) return 'breed:nursery';
-		return breedPlanKey(m, d.target, d.recipe);
+		// The protected seedlings, where they stand, are part of the key: one
+		// sprouting or being banked re-plans, and asks about clearing again.
+		var ps = protectKey(protectedTiles(m, d.protect));
+		if (d.nursery || !d.recipe) return 'breed:nursery' + ps;
+		return breedPlanKey(m, d.target, d.recipe) + ps;
 	}
 	if (S.mode === 'boost') return 'boost:' + S.objective + ':' + unlockedTiles(m).length;
 	if (S.mode === 'plant') return plantPlanKey(m);
@@ -1299,21 +1444,33 @@ function rebuildPlan(m, force) {
 			statusText = STUCK_MSG;
 			return plan;
 		}
+		var prot = protectedTiles(m, d.protect), guard = guardedTiles(m, prot);
 		if (d.nursery || !d.recipe) {
 			plan = nurseryPlan(want);
+			plan.protect = prot;
+			plan.guard = guard;
 			statusText = 'nursery: clearing the plot so meddleweed can sprout';
 			return plan;
 		}
-		plan = planBreed(m, d.recipe);
+		plan = planBreed(m, d.recipe, prot);
 		plan.recipe = d.recipe;
 		plan.target = d.target;
 		plan.key = want;
+		plan.protect = prot;
+		plan.guard = guard;
+		// The key a library layout links to: the plan without the seedlings,
+		// which come and go while the recipe stays the same.
+		plan.recipeKey = breedPlanKey(m, d.target, d.recipe);
 		// A layout the player customized for exactly this plan replaces the
 		// computed one outright. That is the only way a breed layout changes
 		// by hand: the preview in the assistant's view is a picture, so there
 		// is one place to shape a layout and one answer to which tiles it plants.
-		var over = overrideFor(want);
-		if (over) applyOverride(m, plan, over);
+		// The seedlings still win over the drawing.
+		var over = overrideFor(plan.recipeKey);
+		if (over) {
+			applyOverride(m, plan, over);
+			if (prot.length) { enforceProtection(m, plan.grid, prot, guard); rescorePlan(m, plan); }
+		}
 	} else if (S.mode === 'boost') {
 		plan = planBoost(m, S.objective);
 		if (plan) plan.key = want;
@@ -1744,16 +1901,22 @@ function customizeCurrentPlan(m) {
 	var p = breedLayoutPlan();
 	if (!p) return null;
 	var name = uniqueName(cleanName(p.label) || defaultLayoutName());
-	var lay = {name: name, grid: cloneGrid(p.origGrid || p.grid)};
+	var lay = {name: name, grid: sowableCopy(m || garden(), p.origGrid || p.grid)};
+	// A protected seedling is part of the plot, not of the drawing.
+	var prot = p.protect || [];
+	for (var i = 0; i < prot.length; i++) lay.grid[prot[i].y][prot[i].x] = '';
 	S.layouts.push(lay);
-	linkRecipe(lay, p.key);
+	linkRecipe(lay, p.recipeKey || p.key);
 	// Customize is pressed on the plan being bred, so it is the player asking
 	// for their version of that plan - in use from the start.
 	claimRecipe(lay);
 	pickStored(name);
 	// No re-plan needed: the drawing is the computed grid, so it only has to
 	// be put in place, and a rebuild would rerun the whole climb for nothing.
-	if (m) applyOverride(m, p, lay);
+	if (m) {
+		applyOverride(m, p, lay);
+		if (prot.length) { enforceProtection(m, p.grid, prot, p.guard || {}); rescorePlan(m, p); }
+	}
 	return name;
 }
 
@@ -2011,11 +2174,17 @@ function removalsFor(m) {
 	if (!layoutMode()) return out;
 	if (!plan || !plan.grid || !S.keepPlan) return out;
 
-	var grid = plan.grid, nursery = !!plan.nursery, tiles = unlockedTiles(m);
+	var grid = plan.grid, nursery = !!plan.nursery, tiles = unlockedTiles(m), guard = plan.guard || {};
 	for (var t = 0; t < tiles.length; t++) {
 		var x = tiles[t][0], y = tiles[t][1], tile = m.plot[y][x];
 		var p = plantOf(m, tile);
 		if (!p || p.immortal || p.weed || !p.unlocked) continue;
+		// A contagious plant on the edge of a protected seedling goes whatever
+		// its age: once it matures it can overwrite the seedling.
+		if (guard[x + ',' + y] && contagious(m, p.key)) {
+			out.push({x: x, y: y, key: p.key, name: p.name, mature: tile[1] >= p.mature});
+			continue;
+		}
 		if (grid[y][x] === p.key) continue;
 		var want = grid[y][x] ? m.plants[grid[y][x]] : null;
 		if (want && !want.unlocked) continue;
@@ -2051,6 +2220,7 @@ function runStep(m) {
 
 	var grid = layoutMode() ? (plan && plan.grid) : null;
 	var nursery = !!(plan && plan.nursery);
+	var guard = (layoutMode() && plan && plan.guard) || {};
 	var tiles = unlockedTiles(m);
 	var t, x, y;
 
@@ -2087,6 +2257,9 @@ function runStep(m) {
 		if (mature && huntHarvests(p, x, y)) { harvestAt(m, x, y); continue; }
 
 		if (p.weed) {
+			// Next to a protected seedling a weed is pulled the step it shows
+			// up, ripe or not: a mature one could overwrite the seedling.
+			if (guard[x + ',' + y] && contagious(m, p.key)) { harvestAt(m, x, y); continue; }
 			// Meddleweed is the gateway to the whole fungus branch: uprooting it
 			// drops a spore at 0.2 * age/100, so it is worth letting it ripen
 			// first. Only then is it in the way.
@@ -2113,6 +2286,8 @@ function runStep(m) {
 		}
 		statusText = 'nursery: ' + bare + ' bare tiles waiting for meddleweed' +
 			(weeds ? ', ' + weeds + ' ripening' : '');
+		var live = liveProtect(m, plan);
+		if (live.length) statusText = 'protecting ' + protectText(m, live) + ' - ' + statusText;
 		return;
 	}
 
@@ -2146,6 +2321,11 @@ function runStep(m) {
 	if (locked) {
 		statusText += ' - ' + locked + (locked === 1 ? ' tile waits for a seed' : ' tiles wait for seeds') +
 			' you have not unlocked';
+	}
+	var live = liveProtect(m, plan);
+	if (live.length && plan.target) {
+		statusText = 'protecting ' + protectText(m, live) + ', now breeding ' +
+			m.plants[plan.target].name + ' - ' + statusText;
 	}
 }
 
@@ -3215,6 +3395,8 @@ function refreshPanel() {
 	if (S.mode === 'breed') {
 		var ht = (plan && plan.target && m.plants[plan.target]) ? m.plants[plan.target].name : '';
 		headText = ht ? 'Breeding ' + ht : 'Breeding';
+		var live = liveProtect(m, plan);
+		if (live.length) headText += ' (protecting ' + protectText(m, live) + ')';
 	} else if (S.mode === 'boost') headText = 'Boosting';
 	else if (S.mode === 'plant') headText = (plan && plan.layout) ? 'Planting "' + plan.layout + '"' : 'Planting';
 	else if (S.mode === 'unlocks') headText = (plan && plan.hunt) ? 'Hunting ' + plan.hunt.upgrades.join(', ') : 'Unlocks';
@@ -3735,6 +3917,7 @@ Game.registerMod(MOD_ID, {
 	getDrops:    function () { var m = garden(); return m ? ensureDrops(m) : null; },
 	getRecipe:   function (key) { var m = garden(); return m ? bestRecipeFor(m, key) : null; },
 	getPlan:     function () { return plan; },
+	scoreBreedGrid: function (grid, key) { var m = garden(); return m ? scoreBreedPlan(m, grid, unlockedTiles(m), key) : 0; },
 	getSettings: function () { return S; },
 	getStats:    function () { return stats; },
 	getStatus:   function () { return statusText; },

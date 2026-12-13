@@ -3109,6 +3109,204 @@ var MAIN_SRC = require('fs').readFileSync(require('path').join(__dirname, '..', 
 	eq('and the rest of the table is whole', Object.keys(drops).sort().join(','), Object.keys(DROPS).sort().join(','));
 })();
 
+/* ------------------------------------------------------------------ *
+ * 13. Switching target once the target seedling sprouts (GG-2)
+ *
+ * A seedling of the target on the plot is that seed secured: the plot moves
+ * on to the next target around it, keeps contagious plants off its edges, and
+ * goes back to the species if the seedling is lost before it is banked.
+ * ------------------------------------------------------------------ */
+console.log('\nearly target switch');
+
+/** Queenbeet layout planted, then a queenbeet seedling sprouts at (2,2). */
+function sprouted(opts) {
+	var sb = fresh({seed: 401, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.unlock(QUEENBEET_PARENTS);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('queenbeet');
+	sb.mod.getSettings().askBeforeClearing = false;
+	sb.mod.replan();
+	sb.before = sb.mod.getPlan();
+	sb.plant('queenbeet', 2, 2, 1);
+	sb.mod.runStepNow();
+	return sb;
+}
+
+function protectedAt(plan, key, x, y) {
+	return !!(plan && plan.protect && plan.protect.some(function (p) { return p.key === key && p.x === x && p.y === y; }));
+}
+
+(function () {
+	var sb = sprouted();
+	eq('before the seedling the target is queenbeet', sb.before.target, 'queenbeet');
+	var plan = sb.mod.getPlan();
+	ok('with a queenbeet seedling on the plot the target moves on (' + plan.target + ')',
+		plan.target && plan.target !== 'queenbeet');
+	ok('the seedling is protected', protectedAt(plan, 'queenbeet', 2, 2));
+	eq('its tile is fixed in the new layout', plan.grid[2][2], 'queenbeet');
+	ok('the new layout is a real breed plan with a score', plan.score > 0, 'score ' + plan.score);
+	ok('the plan key changed, so the switch re-plans', plan.key !== sb.before.key);
+	eq('the seedling is still standing after the step', sb.M.plot[2][2][0], sb.M.plants.queenbeet.id + 1);
+	ok('and it is never up for removal', !listed(sb, 2, 2));
+	var st = sb.mod.getStatus();
+	ok('the status names the seedling', /protecting the Queenbeet seedling/.test(st), st);
+	ok('and the new target', st.indexOf('now breeding ' + sb.M.plants[plan.target].name) >= 0, st);
+})();
+
+(function () {
+	// The seedling counts as a neighbour: the planner scores the layout with
+	// the seedling in it, so the score is the one of the grid as shown.
+	var sb = sprouted();
+	var plan = sb.mod.getPlan(), score = plan.score;
+	near('the score is the one of the grid with the seedling in it',
+		sb.mod.scoreBreedGrid(plan.grid, plan.target), score, 1e-12);
+	var without = JSON.parse(JSON.stringify(plan.grid));
+	without[2][2] = '';
+	ok('and differs from the grid without it', Math.abs(sb.mod.scoreBreedGrid(without, plan.target) - score) > 1e-12);
+	sb.mod.replan();
+	near('re-planning the same plot gives the same score', sb.mod.getPlan().score, score, 1e-12);
+})();
+
+(function () {
+	// Fallback: the seedling is gone before it is banked.
+	var sb = sprouted();
+	sb.M.plot[2][2] = [0, 0];
+	sb.mod.runStepNow();
+	var plan = sb.mod.getPlan();
+	eq('losing the seedling falls back to queenbeet', plan.target, 'queenbeet');
+	ok('with nothing protected any more', !(plan.protect && plan.protect.length));
+	ok('and the plain status again', !/protecting/.test(sb.mod.getStatus()), sb.mod.getStatus());
+})();
+
+(function () {
+	// Banked at maturity: harvested, unlocked, and the next target stays.
+	var sb = sprouted();
+	var next = sb.mod.getPlan().target;
+	sb.M.plot[2][2][1] = Math.ceil(sb.M.plants.queenbeet.mature);
+	sb.mod.runStepNow();
+	ok('the matured seedling is banked', !!sb.M.plants.queenbeet.unlocked);
+	ok('the status of that step no longer names it', !/protecting/.test(sb.mod.getStatus()), sb.mod.getStatus());
+	sb.mod.runStepNow();
+	var plan = sb.mod.getPlan();
+	ok('queenbeet is no longer a target (' + plan.target + ')', plan.target !== 'queenbeet');
+	ok('and nothing is protected', !(plan.protect && plan.protect.length));
+	eq('the next target carries on', plan.target, next);
+})();
+
+(function () {
+	// The switch asks about clearing like any other layout change.
+	var sb = inTheWay();
+	sb.mod.decide('keep');
+	eq('the answer holds for the queenbeet layout', sb.mod.getClearance(), 'keep');
+	sb.plant('queenbeet', 0, 0, 1);
+	sb.mod.runStepNow();
+	ok('the target moved on', sb.mod.getPlan().target !== 'queenbeet');
+	if (sb.mod.getRemovals().length) eq('the new layout asks again', sb.mod.getClearance(), 'ask');
+	else eq('the new layout has its own answer slot', sb.mod.getClearance(), 'ask');
+	eq('and nothing was uprooted before the answer', cloverLeft(sb), 4);
+})();
+
+(function () {
+	// Auto mode: the assistant's own pick is secured the same way.
+	var sb = fresh({seed: 402, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.unlock(QUEENBEET_PARENTS);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.replan();
+	var first = sb.mod.getPlan().target;
+	ok('auto picks a target (' + first + ')', !!first);
+	sb.plant(first, 3, 3, 1);
+	sb.mod.runStepNow();
+	var plan = sb.mod.getPlan();
+	ok('auto moves on once its pick sprouts (' + plan.target + ')', plan.target && plan.target !== first);
+	ok('and protects it', protectedAt(plan, first, 3, 3));
+})();
+
+/**
+ * Cheapcap (crumbspore + shimmerlily) secured by a seedling, glovemorel
+ * (crumbspore + thumbcorn) next. Both can be contaminated, and the next
+ * layout wants crumbspore - the one contagious parent.
+ */
+function guarded() {
+	var sb = fresh({seed: 403, level: 9, cookies: 1e30, cookiesPs: 1});
+	var keep = {cheapcap: 1, glovemorel: 1};
+	sb.unlock(allSeeds(sb).filter(function (k) { return !keep[k]; }));
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('cheapcap');
+	sb.mod.getSettings().askBeforeClearing = false;
+	sb.plant('cheapcap', 2, 2, 1);
+	sb.mod.replan();
+	return sb;
+}
+
+var CARDINAL = [[2, 1], [2, 3], [1, 2], [3, 2]];
+
+(function () {
+	var sb = guarded();
+	var plan = sb.mod.getPlan();
+	eq('cheapcap secured, glovemorel is next', plan.target, 'glovemorel');
+	ok('cheapcap is protected', protectedAt(plan, 'cheapcap', 2, 2));
+	var crumbs = 0, edge = 0;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) if (plan.grid[y][x] === 'crumbspore') crumbs++;
+	CARDINAL.forEach(function (c) { if (plan.grid[c[1]][c[0]] === 'crumbspore') edge++; });
+	ok('the layout uses crumbspore (' + crumbs + ' tiles)', crumbs > 0);
+	eq('but never on an edge of the seedling', edge, 0);
+})();
+
+(function () {
+	// A crumbspore that shows up on an edge is cleared whatever its age.
+	var sb = guarded();
+	sb.plant('crumbspore', 2, 1, 0);
+	sb.mod.runStepNow();
+	ok('a crumbspore sprout on the edge is cleared', sb.M.plot[1][2][0] !== sb.M.plants.crumbspore.id + 1);
+	// ...through the clearing question, like any removal.
+	var sb2 = guarded();
+	sb2.mod.getSettings().askBeforeClearing = true;
+	sb2.plant('crumbspore', 2, 1, 0);
+	sb2.mod.replan();
+	ok('with the question on it is listed for removal', listed(sb2, 2, 1));
+	sb2.mod.runStepNow();
+	eq('and waits for the answer', sb2.M.plot[1][2][0], sb2.M.plants.crumbspore.id + 1);
+})();
+
+(function () {
+	// Meddleweed on an edge is pulled at once, not left to ripen.
+	var sb = guarded();
+	sb.plant('meddleweed', 3, 2, 1);
+	sb.plant('meddleweed', 3, 3, 1);           // diagonal: no contamination from there
+	sb.mod.runStepNow();
+	ok('a young weed on an edge is pulled', sb.M.plot[2][3][0] !== sb.M.plants.meddleweed.id + 1);
+	eq('one on a diagonal is left to ripen', sb.M.plot[3][3][0], sb.M.plants.meddleweed.id + 1);
+})();
+
+(function () {
+	// A noContam seedling (queenbeet) needs no guard: its edges stay plannable.
+	var sb = sprouted();
+	var guard = sb.mod.getPlan().guard || {};
+	eq('an immune seedling has no guarded tiles', Object.keys(guard).length, 0);
+})();
+
+(function () {
+	// Protection over many real garden steps: the seedling either survives to
+	// be banked or is the target again - it is never cleared by the mod.
+	var sb = guarded();
+	var id = sb.M.plants.cheapcap.id + 1, gone = false;
+	for (var i = 0; i < 400 && !sb.M.plants.cheapcap.unlocked; i++) {
+		sb.step();
+		var plan = sb.mod.getPlan(), g = plan && plan.grid;
+		if (sb.M.plot[2][2][0] !== id) { gone = true; break; }
+		if (g) CARDINAL.forEach(function (c) {
+			var t = sb.M.plot[c[1]][c[0]];
+			if (t[0] && sb.M.plantsById[t[0] - 1].key === 'crumbspore' && sb.M.plantsById[t[0] - 1].unlocked &&
+				t[1] >= sb.M.plantsById[t[0] - 1].mature) gone = 'mature crumbspore on edge at step ' + i;
+		});
+		if (gone) break;
+	}
+	ok('the seedling grows up undisturbed and is banked', sb.M.plants.cheapcap.unlocked && !gone, String(gone));
+})();
+
 /* ------------------------------------------------------------------ */
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
