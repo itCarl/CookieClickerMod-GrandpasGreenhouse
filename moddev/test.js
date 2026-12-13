@@ -889,17 +889,21 @@ console.log('\nthe panel');
 
 (function () {
 	// The settings only render on the Settings page, and they are the
-	// controls most in need of a why: each keeps its hover text, is drawn as a
-	// slide switch over the real checkbox, and has its help written under it.
+	// controls most in need of a why: each is drawn as a slide switch over the
+	// real checkbox and has its help written under it. No hover on the rows -
+	// it would only repeat the text already on screen.
 	var sb = fresh({seed: 41, level: 9, cookies: 1e30, cookiesPs: 1});
 	sb.unlock(QUEENBEET_PARENTS);
 	sb.step();
 	var panelEl = sb.dom.findCreated('grandpasGreenhousePanel');
 	var panel = panelEl.innerHTML;
-	['bankNew', 'harvestMature', 'keepPlan', 'clearImmediately', 'pullWeeds', 'askBeforeClearing'].forEach(function (k) {
-		var re = new RegExp('<div class="ggSetItem" data-help="([^"]+)"><div class="ggSet"><input[^>]*id="ggSet-' + k + '"');
-		var hit = re.exec(panel);
-		ok('the ' + k + ' setting has hover text', !!hit);
+	var HELP_OF = {bankNew: 'setBank', harvestMature: 'setMature', keepPlan: 'setPlan',
+		clearImmediately: 'setClearNow', pullWeeds: 'setWeeds', askBeforeClearing: 'setAsk', autoSoil: 'setSoil'};
+	ok('no setting row carries a hover', panel.indexOf('<div class="ggSetItem" data-help=') < 0);
+	Object.keys(HELP_OF).forEach(function (k) {
+		var re = new RegExp('<div class="ggSetItem"><div class="ggSet"><input[^>]*id="ggSet-' + k + '"');
+		var hit = re.exec(panel) && [null, HELP_OF[k]];
+		ok('the ' + k + ' setting is on the page', !!hit);
 		ok('and is drawn as a slide switch over the real checkbox', panel.indexOf(
 			'<input type="checkbox" class="ggSwIn" id="ggSet-' + k + '" data-key="' + k + '">' +
 			'<label class="ggSwitch" for="ggSet-' + k + '"></label><label for="ggSet-' + k + '">') >= 0);
@@ -921,7 +925,8 @@ console.log('\nthe panel');
 	ok('while naming the mode the toggles act on', /^Working in /.test(sb.dom.get('ggModeHint').textContent),
 		sb.dom.get('ggModeHint').textContent);
 	ok('the harvest-new setting says why it matters',
-		/data-help="setBank"/.test(panel) && /harvesting early banks nothing/.test(sb.mod.getHelp('setBank')));
+		/harvesting early banks nothing/.test(sb.mod.getHelp('setBank')) &&
+		panel.indexOf('harvesting early banks nothing') >= 0);
 })();
 
 (function () {

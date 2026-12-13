@@ -3081,8 +3081,8 @@ function injectCSS() {
 /**
  * The Settings view: the toggles in SETTINGS_META, filed under their groups,
  * each with its help text written out under the label - on a page of its
- * own there is room to say what a switch does, not only on hover. The hover
- * stays for players who have learnt to reach for it everywhere else.
+ * own there is room to say what a switch does, not only on hover. So the rows
+ * carry no hover: it would only repeat the text already on screen.
  */
 function settingsTabHTML() {
 	var groups = [], byGroup = {};
@@ -3098,7 +3098,7 @@ function settingsTabHTML() {
 		html += '<div class="ggSetGroup"><div class="ggSubHead">' + groups[j] + '</div>';
 		for (var k = 0; k < byGroup[groups[j]].length; k++) {
 			var meta = byGroup[groups[j]][k];
-			html += '<div class="ggSetItem"' + tip(meta.help) + '>' +
+			html += '<div class="ggSetItem">' +
 				// The real checkbox keeps the state and fires the change the
 				// panel listens for; the switch is its drawn face, a label for
 				// it, so a click on the switch or the text flips the box.
