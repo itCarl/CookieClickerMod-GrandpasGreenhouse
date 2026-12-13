@@ -18,7 +18,7 @@
 'use strict';
 
 var MOD_ID   = 'grandpas greenhouse';
-var VERSION  = '1.6';
+var VERSION  = '1.6.1';
 var PANEL_ID = 'grandpasGreenhousePanel';
 
 /* ------------------------------------------------------------------ *
