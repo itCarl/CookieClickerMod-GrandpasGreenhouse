@@ -94,6 +94,38 @@ bottleneck, another copy of *it* raises the chance of an overlap far more than
 another copy of the quick one, which a fully-grown snapshot cannot see, because
 in a snapshot three is three.
 
+### Timed sowing
+
+Scoring the overlap honestly only shows how rarely it happens; the sowing can
+also make it happen more. A parent that matures faster than the slowest parent
+of the recipe now waits: it is sown when it will come of age about when the slow
+one does, instead of the moment its tile frees up. For queenbeet that is
+chocoroot (grown about 6 steps after planting) waiting for bakeberry (about 33),
+where before it spent most of its life mature next to bakeberries that were
+not. While it waits the status line says so (`7 tiles wait to mature with the
+Bakeberry`). Once a slow parent is mature - or is an immortal, which stays
+mature - the fast one goes straight in.
+
+The score follows the sowing: a timed parent is counted grown only while its
+slow parent is. Sown in step, it covers the slow window for as long as its own
+window lasts; if that is the shorter one it is replanted and cycles freely for
+the rest.
+
+On the benchmark below, timed sowing reaches 31.3 of 34 against 30.9 without
+it (`node moddev/bench.js 3000 20 untimed`), and gets there faster: 15 species
+by step 569 instead of 828, 25 by step 1038 instead of 1299.
+
+### Immortals are planned around
+
+Nothing ever clears an immortal, so a layout that draws a parent on an
+elderwort's tile only pretends to plant it. Breed layouts used to ignore what
+already stood on the plot, and on one benchmark seed every chocoroot tile of the
+Drowsyfern layout sat on elderwort left over from earlier layouts: the recipe
+could never land, and that seed stopped at 24 (`LOOSE_IMMORTALS=1 node
+moddev/bench.js 3000 20` still runs the old planner). Immortals on the plot are now
+fixed tiles in the layout - counted as neighbours, never drawn over - and a new
+one re-plans.
+
 ### The margin before a plant withers is measured in steps
 
 A plant dies at 100, so one worth keeping is taken shortly before that. Measured
@@ -181,25 +213,26 @@ node moddev/bench.js 3000 20
 
                 seeds unlocked of 34
   Tend mode                     6.8
-  Breed mode                   30.3    (per seed: 32, 29, 14, 32, 32, 32, 33,
-                                        31, 31, 30, 31, 31, 31, 29, 31, 32,
-                                        30, 32, 30, 32)
+  Breed mode                   31.3    (per seed: 32, 31, 32, 32, 32, 28, 33,
+                                        32, 31, 31, 31, 30, 32, 31, 32, 31,
+                                        30, 32, 31, 31)
 
   Breed, steps to reach N species (every seed)
-   5 by step 159     10 by step 476
+   5 by step 157     10 by step 446     15 by step 569
+  20 by step 767     25 by step 1038
 ```
 
-The 14 is real and is not the layout planner: on that seed immortal elderwort
-end up scattered across the plot, the nursery needs bare tiles with no
-neighbours at all, and neither condition can give - so the assistant says it is
-stuck rather than wait for a weed that can never sprout. One seed in twenty, and
-a known hole.
+Until layouts were planned around immortals (see above), one seed in twenty
+stopped at 14: elderwort scattered across the plot by earlier layouts left the
+nursery no tile without neighbours, and the assistant said it was stuck. That
+seed now reaches 32. The stuck state itself still exists - a plot walled off by
+immortals cannot grow a weed - but no seed in this run reaches it.
 
 Tend is not a strawman - it harvests everything mature, which is what banks a
 seed. It still finds only six, because the tree needs specific parents adjacent
 in specific counts, and left to itself the plot never arranges them.
 
-It plateaus around 30 of 34. The last few - Everdaisy (three mature tidygrass
+It plateaus around 31 of 34. The last few - Everdaisy (three mature tidygrass
 *and* three mature elderwort at once, 0.2%), Queenbeet lump (eight mature
 queenbeets around one tile, 0.1%), Shriekbulb, Ichorpuff - are rare enough to
 want a dedicated plot and patience. It keeps working on them; do not expect all
