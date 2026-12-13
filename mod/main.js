@@ -4113,7 +4113,16 @@ function onLogic() {
 	// A soil decided on at the last step goes in as soon as the cooldown
 	// allows, not a whole step later.
 	if (soilWant && m.soil !== m.soils[soilWant].id && m.nextSoil <= Date.now()) {
-		try { if (applySoil(m)) soilNote = 'soil: ' + m.soils[soilWant].name.toLowerCase(); }
+		try {
+			if (applySoil(m)) {
+				// The status line was written at the last step, when this soil
+				// was still waiting for the cooldown; say what is true now.
+				var note = 'soil: ' + m.soils[soilWant].name.toLowerCase() + ' (switched)';
+				statusText = soilNote && statusText.indexOf(soilNote) >= 0
+					? statusText.replace(soilNote, note) : statusText + ' - ' + note;
+				soilNote = note;
+			}
+		}
 		catch (err) { console.error('[Grandpa\'s Greenhouse] soil switch failed:', err); }
 	}
 

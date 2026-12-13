@@ -3483,6 +3483,8 @@ function sowAll(sb, age) {
 	}
 	eq('it switches once the cooldown is over', soilKey(sb), 'woodchips');
 	ok('and not before', switchedAt !== null && switchedAt >= until);
+	ok('the status says it switched, not that it is next', /soil: wood chips \(switched\)|soil: wood chips \(parents/.test(sb.mod.getStatus()) &&
+		!/wood chips next/.test(sb.mod.getStatus()), sb.mod.getStatus());
 })();
 
 (function () {
