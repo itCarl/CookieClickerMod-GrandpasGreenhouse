@@ -2,7 +2,9 @@
  * Discovery benchmark: how many of the 34 species does the assistant unlock,
  * unattended, starting from a fresh save that knows only Baker's wheat?
  *
- *   node bench.js [steps] [seeds]
+ *   node bench.js [steps] [seeds] [untimed]
+ *
+ * "untimed" turns timed parent sowing off, to measure what it is worth.
  *
  * Runs against the game's own growth and mutation code via garden.js, so the
  * only thing being measured is the assistant's choices.
@@ -13,6 +15,7 @@ var boot = require('./garden.js').boot;
 
 var STEPS = parseInt(process.argv[2], 10) || 3000;
 var SEEDS = parseInt(process.argv[3], 10) || 3;
+var UNTIMED = process.argv[4] === 'untimed';
 
 function run(seed, mode) {
 	var sb = boot({seed: seed, level: 9, cookies: 1e40, cookiesPs: 1});
@@ -22,6 +25,7 @@ function run(seed, mode) {
 	sb.M.plants['bakerWheat'].unlocked = 1;
 	sb.M.getUnlockedN();
 
+	if (UNTIMED) mod.setTimedSowing(false);
 	mod.setMode(mode);
 	mod.setTarget('');
 
@@ -36,7 +40,8 @@ function run(seed, mode) {
 	return {found: sb.unlockedCount(), marks: marks};
 }
 
-console.log(STEPS + ' garden steps, ' + SEEDS + ' seeds, farm level 9, starting from Baker\'s wheat only\n');
+console.log(STEPS + ' garden steps, ' + SEEDS + ' seeds, farm level 9, starting from Baker\'s wheat only' +
+	(UNTIMED ? ', timed sowing off' : '') + '\n');
 
 ['tend', 'breed'].forEach(function (mode) {
 	var total = 0, per = [], allMarks = {};

@@ -322,11 +322,14 @@ console.log('\nstep behaviour');
 	var plan = sb.mod.replan();
 	sb.mod.runStepNow();
 
-	var wrong = 0, planted = 0, wanted = 0;
+	// A timed fast parent waits for its slow parent (see timed sowing), so
+	// its tiles are not part of "in full" on the first step.
+	var wrong = 0, planted = 0, wanted = 0, timing = plan.timing || {};
 	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
 		if (!sb.M.isTileUnlocked(x, y)) continue;
 		var want = plan.grid[y][x];
 		var got = sb.M.plot[y][x][0] ? sb.M.plantsById[sb.M.plot[y][x][0] - 1].key : '';
+		if (want && timing[want] && !got) continue;
 		if (want) wanted++;
 		if (want && got === want) planted++;
 		if (got && got !== want) wrong++;
@@ -654,8 +657,10 @@ function listed(sb, x, y) {
 	var sb = sproutInSlot(true, true);
 	var grid = sb.mod.getPlan().grid, M = sb.M, wanted = 0, onPlan = 0, standing = 0;
 	sb.step();
+	var timing = sb.mod.getPlan().timing || {};
 	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
 		if (!grid[y][x]) continue;
+		if (timing[grid[y][x]] && !M.plot[y][x][0]) continue;   // a timed parent still waiting
 		wanted++;
 		if (listed(sb, x, y)) onPlan++;
 		var t = M.plot[y][x];
@@ -826,9 +831,9 @@ console.log('\nthe panel');
 			'<div class="ggHead" data-help="settings">Settings</div><div class="ggSetGrid">') >= 0 &&
 		html.indexOf('id="ggTabSettings"') > html.indexOf('id="ggTabLayouts"'));
 	var sView = html.slice(html.indexOf('id="ggTabSettings"'));
-	eq('its toggles are filed under four groups, in order',
+	eq('its toggles are filed under five groups, in order',
 		(sView.match(/<div class="ggSubHead">[^<]+<\/div>/g) || []).join('').replace(/<[^>]+>/g, '|'),
-		'|Harvesting||Planting||Weeds||Safety|');
+		'|Harvesting||Planting||Weeds||Safety||Soil|');
 
 	// The seed picker draws the game's own seed packets, one tile per seed
 	// still missing, plus the Auto tile that hands the choice back.
@@ -3305,6 +3310,228 @@ var CARDINAL = [[2, 1], [2, 3], [1, 2], [3, 2]];
 		if (gone) break;
 	}
 	ok('the seedling grows up undisturbed and is banked', sb.M.plants.cheapcap.unlocked && !gone, String(gone));
+})();
+
+/* ------------------------------------------------------------------ *
+ * 14. Timed parent sowing (GG-3)
+ *
+ * Queenbeet wants chocoroot (mature in about 7 steps) and bakeberry (about
+ * 34). Chocoroot is sown so it matures with the bakeberry, not 27 steps early.
+ * ------------------------------------------------------------------ */
+console.log('\ntimed sowing');
+
+function queenbeetPlot(seed) {
+	var sb = fresh({seed: seed || 501, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.unlock(QUEENBEET_PARENTS);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('queenbeet');
+	sb.mod.getSettings().askBeforeClearing = false;
+	sb.mod.replan();
+	return sb;
+}
+
+function countOnPlot(sb, key) {
+	var n = 0, id = sb.M.plants[key].id + 1;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) if (sb.M.plot[y][x][0] === id) n++;
+	return n;
+}
+
+function countInGrid(grid, key) {
+	var n = 0;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) if (grid[y][x] === key) n++;
+	return n;
+}
+
+(function () {
+	var sb = queenbeetPlot();
+	var plan = sb.mod.getPlan();
+	eq('the fast parent is timed against the slow one', JSON.stringify(plan.timing), '{"chocoroot":"bakeberry"}');
+	sb.mod.runStepNow();
+	eq('the slow parent is sown at once', countOnPlot(sb, 'bakeberry'), countInGrid(plan.grid, 'bakeberry'));
+	eq('the fast parent waits', countOnPlot(sb, 'chocoroot'), 0);
+	ok('and the status says why', /wait to mature with the Bakeberry/.test(sb.mod.getStatus()), sb.mod.getStatus());
+
+	// Bring the bakeberries to within a chocoroot's growth of maturity.
+	var M = sb.M, bb = M.plants.bakeberry, cr = M.plants.chocoroot;
+	var crSteps = Math.ceil(Math.ceil(cr.mature) / (cr.ageTick + cr.ageTickR / 2));
+	var bbStep = bb.ageTick + bb.ageTickR / 2;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		if (M.plot[y][x][0] === bb.id + 1) M.plot[y][x][1] = Math.ceil(bb.mature) - Math.floor(bbStep * (crSteps + 3));
+	}
+	sb.mod.runStepNow();
+	eq('still too early, it still waits', countOnPlot(sb, 'chocoroot'), 0);
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		if (M.plot[y][x][0] === bb.id + 1) M.plot[y][x][1] = Math.ceil(bb.mature) - Math.floor(bbStep * (crSteps - 1));
+	}
+	sb.mod.runStepNow();
+	eq('once the windows line up it is sown', countOnPlot(sb, 'chocoroot'), countInGrid(plan.grid, 'chocoroot'));
+})();
+
+(function () {
+	// A slow parent already mature: the fast one goes straight in.
+	var sb = queenbeetPlot(502);
+	var grid = sb.mod.getPlan().grid;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		if (grid[y][x] === 'bakeberry') sb.plant('bakeberry', x, y, 60);
+	}
+	sb.mod.runStepNow();
+	eq('next to a mature slow parent the fast one is sown at once',
+		countOnPlot(sb, 'chocoroot'), countInGrid(grid, 'chocoroot'));
+})();
+
+(function () {
+	// Timing is part of the score, and can be turned off whole.
+	var sb = queenbeetPlot(503);
+	var timed = sb.mod.getPlan();
+	near('the plan scores its grid with timing', sb.mod.scoreBreedGrid(timed.grid, 'queenbeet'), timed.score, 1e-12);
+	sb.mod.setTimedSowing(false);
+	sb.mod.replan();
+	var plain = sb.mod.getPlan();
+	eq('with timing off there is nothing to time', plain.timing, null);
+	ok('and the scores differ (' + timed.score.toFixed(4) + ' timed, ' + plain.score.toFixed(4) + ' not)',
+		Math.abs(timed.score - plain.score) > 1e-9);
+	sb.mod.runStepNow();
+	ok('and everything is sown at once', countOnPlot(sb, 'chocoroot') > 0);
+	sb.mod.setTimedSowing(true);
+})();
+
+(function () {
+	// A single-parent recipe has nothing to time.
+	var sb = fresh({seed: 504, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.unlock(['bakerWheat']);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('thumbcorn');
+	eq('a one-parent recipe is not timed', sb.mod.replan().timing, null);
+})();
+
+/* ------------------------------------------------------------------ *
+ * 15. Switching soil automatically (GG-3)
+ * ------------------------------------------------------------------ */
+console.log('\nautomatic soil');
+
+function soilPlot(opts) {
+	opts = opts || {};
+	var sb = fresh({seed: opts.seed || 601, level: 9, cookies: 1e30, cookiesPs: 1,
+		amount: opts.amount === undefined ? 400 : opts.amount});
+	sb.unlock(QUEENBEET_PARENTS);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('queenbeet');
+	sb.mod.getSettings().askBeforeClearing = false;
+	if (opts.auto !== false) sb.mod.getSettings().autoSoil = true;
+	sb.mod.replan();
+	return sb;
+}
+
+function soilKey(sb) { return sb.M.soilsById[sb.M.soil].key; }
+
+/** Every planned parent on its tile, at the given age. */
+function sowAll(sb, age) {
+	var grid = sb.mod.getPlan().grid;
+	for (var y = 0; y < 6; y++) for (var x = 0; x < 6; x++) {
+		if (grid[y][x]) sb.plant(grid[y][x], x, y, age);
+	}
+}
+
+(function () {
+	var sb = soilPlot({auto: false});
+	eq('the setting is off by default', fresh().mod.getSettings().autoSoil, false);
+	for (var i = 0; i < 30; i++) sb.step();
+	eq('with it off the soil is never changed', soilKey(sb), 'dirt');
+	eq('and there is no decision', sb.mod.getSoilDecision(), null);
+})();
+
+(function () {
+	var sb = soilPlot();
+	var d = sb.mod.getSoilDecision();
+	eq('with no parent mature it wants fertilizer', d.soil, 'fertilizer');
+	eq('because nothing can land yet', d.why, 'no parent mature yet');
+	sb.mod.runStepNow();
+	eq('and switches to it', soilKey(sb), 'fertilizer');
+	ok('through the game\'s own control, which starts the cooldown',
+		sb.M.nextSoil > sb.ctx.Date.now() + 9 * 60000, 'nextSoil ' + sb.M.nextSoil);
+	eq('and the game\'s step length follows', sb.M.stepT, 3 * 60);
+	ok('the status says so', /soil: fertilizer/.test(sb.mod.getStatus()), sb.mod.getStatus());
+})();
+
+(function () {
+	var sb = soilPlot();
+	sowAll(sb, 60);                                   // every parent mature
+	ok('wood chips expect more (' + sb.mod.getSoilYield('woodchips', 'queenbeet').toFixed(3) + ' vs ' +
+		sb.mod.getSoilYield('fertilizer', 'queenbeet').toFixed(3) + ')',
+		sb.mod.getSoilYield('woodchips', 'queenbeet') > sb.mod.getSoilYield('fertilizer', 'queenbeet'));
+	eq('so it wants wood chips', sb.mod.getSoilDecision().soil, 'woodchips');
+})();
+
+(function () {
+	// Cooldown: fertilizer first, then parents mature - the swap waits.
+	var sb = soilPlot();
+	sb.mod.runStepNow();
+	eq('fertilizer first', soilKey(sb), 'fertilizer');
+	var until = sb.M.nextSoil;
+	sowAll(sb, 60);
+	sb.mod.runStepNow();
+	eq('wood chips wanted but the cooldown holds', soilKey(sb), 'fertilizer');
+	ok('the status says it is next', /soil: wood chips next/.test(sb.mod.getStatus()), sb.mod.getStatus());
+	var switchedAt = null;
+	for (var i = 0; i < 8 && soilKey(sb) !== 'woodchips'; i++) {
+		sowAll(sb, 60);
+		sb.step();
+		if (soilKey(sb) === 'woodchips') switchedAt = sb.ctx.Date.now();
+	}
+	eq('it switches once the cooldown is over', soilKey(sb), 'woodchips');
+	ok('and not before', switchedAt !== null && switchedAt >= until);
+})();
+
+(function () {
+	var sb = soilPlot({amount: 100});
+	sowAll(sb, 60);
+	var d = sb.mod.getSoilDecision();
+	eq('below 300 farms wood chips are never picked', d.soil, 'fertilizer');
+	sb.mod.runStepNow();
+	eq('fertilizer is all it can use', soilKey(sb), 'fertilizer');
+
+	var sb2 = soilPlot({amount: 40});
+	sb2.mod.runStepNow();
+	eq('below 50 farms nothing is switched', soilKey(sb2), 'dirt');
+	ok('and the status says why', /needs 50 farms/.test(sb2.mod.getStatus()), sb2.mod.getStatus());
+})();
+
+(function () {
+	// Only Breed switches soil, and leaving it does not switch back.
+	var sb = soilPlot();
+	sb.mod.runStepNow();
+	eq('Breed put fertilizer down', soilKey(sb), 'fertilizer');
+	['boost', 'plant', 'unlocks', 'tend'].forEach(function (mode) {
+		sb.mod.setMode(mode);
+		for (var i = 0; i < 6; i++) sb.step();
+		eq(mode + ' leaves the soil alone', soilKey(sb), 'fertilizer');
+	});
+	sb.mod.setMode('breed');
+	sb.mod.getSettings().autoSoil = false;
+	sb.mod.replan();
+	sowAll(sb, 60);
+	for (var i = 0; i < 6; i++) sb.step();
+	eq('turning the setting off leaves it where it is', soilKey(sb), 'fertilizer');
+})();
+
+(function () {
+	// A nursery is not a breed layout: no soil decision. Same collection as
+	// the nursery test above: only the fungus branch is left.
+	var sb = fresh({seed: 12, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.mod.getSettings().autoSoil = true;
+	sb.unlock(['bakerWheat', 'thumbcorn', 'cronerice', 'gildmillet', 'clover',
+		'goldenClover', 'shimmerlily', 'elderwort', 'bakeberry']);
+	sb.clear();
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('');
+	var plan = sb.mod.replan();
+	ok('the plot is a nursery', !!plan && plan.nursery === true);
+	eq('there is no soil decision', sb.mod.getSoilDecision(), null);
+	for (var i = 0; i < 6; i++) sb.step();
+	eq('the nursery does not touch the soil', soilKey(sb), 'dirt');
 })();
 
 /* ------------------------------------------------------------------ */

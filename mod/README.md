@@ -474,8 +474,8 @@ uprooting, so the question and the action cannot drift apart.
 
 ## Settings
 
-The **Settings** tab is a page of its own: six slide switches filed under
-four groups - Harvesting, Planting, Weeds and Safety - each with its help text
+The **Settings** tab is a page of its own: seven slide switches filed under
+five groups - Harvesting, Planting, Weeds, Safety and Soil - each with its help text
 written out underneath, and a line naming the mode they are acting on right
 now.
 
@@ -487,6 +487,34 @@ now.
 | Clear unwanted growth immediately | off | Takes a banked plant the layout does not want as soon as it sprouts, not once it matures. Unbanked species, the layout's own plants, immortals and weeds are never touched. |
 | Uproot ripe meddleweed the layout does not want | on | Weeds the plan needs are kept, and none are pulled before they ripen. |
 | Ask before uprooting plants that stand in the way of the layout | on | The confirmation above. Turn it off and the assistant clears straight through, the way it used to. |
+| Switch soil automatically | off | Breed only: fertilizer while the parents grow, wood chips once they are grown (see below). Without it your soil is never changed. |
+
+### Switching soil automatically
+
+Soil changes nothing about a layout and a lot about how fast it pays.
+Fertilizer steps every 3 minutes instead of 5, so parents come of age sooner;
+wood chips roll every empty tile's mutations three times a step. The first is
+what you want while the parents grow, the second once they are grown - and the
+game lets you swap for free every 10 minutes.
+
+With **Switch soil automatically** on, Breed works out, once a step, how many
+of the target each soil is expected to land in the next 10 minutes on the plot
+as it stands: every plant ages by its average step, each step reads which
+neighbours are grown, and each empty tile rolls once, or three times on wood
+chips. It picks the soil with more; when neither lands anything the parents are
+still growing, and it picks fertilizer. With the cooldown over it presses the
+game's own soil button, so the game makes every check it always makes and its
+panel shows the right soil. While the cooldown runs, the status line says
+which soil is next.
+
+- **Only Breed switches soil**, and only on a breeding layout - not while the
+  plot is a weed nursery or stuck. Boost, Plant, Unlocks and Tend never touch
+  it, because fertilizer and wood chips cut passive plant effects.
+- **Leaving Breed or turning the setting off does not switch back.** The soil
+  stays where it is; change it by hand if you want another.
+- **The farm requirement applies**: fertilizer needs 50 farms and wood chips
+  300. With 50 to 299 it uses fertilizer only; below 50 it leaves the soil
+  alone and says why.
 
 There is no Re-plan button: the plan is worked out again by itself when the
 plot grows or you change soil.
@@ -590,7 +618,8 @@ worth up to three species.
   happens in between.
 - Wood chips triple spreading and mutation, which is what you want while
   breeding. Clay adds 25% to passive effects, which is what you want for a boost
-  garden. The assistant does not change your soil for you.
+  garden. The assistant only changes your soil if you turn on "Switch soil
+  automatically", and then only in Breed.
 - Sell your garden before ascending if you care about the plants: the plot
   resets and unsold stock is simply gone.
 - `info.txt` sets `AllowSteamAchievs: 1`, so achievements keep unlocking. Set it

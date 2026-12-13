@@ -96,6 +96,9 @@ Starting from a fresh save, it unlocks about 30.3 of 34 species unattended in
   answer - the layout fills in around those plants.
 - Targets are ranked by `chance x seeds it unblocks`, so a 1% seed that opens
   four others beats a 5% dead end.
+- Optional automatic soil in Breed: fertilizer while the parents grow, wood
+  chips once they are grown, switched with the game's own soil buttons. Off by
+  default.
 - Moves on as soon as the target sprouts: the seedling is protected until it is
   banked (nothing contagious on its edges), and the rest of the plot is laid out
   for the next seed. If the seedling is lost, the target falls back to it.
