@@ -285,7 +285,7 @@ node moddev/layouts.js
 
                                     best hand-drawn    the assistant
 Bakeberry      (2x baker's wheat)            0.0116          0.0116   +0.7%
-Queenbeet      (chocoroot + bakeberry)       0.0852          0.1175    +38%
+Queenbeet      (chocoroot + bakeberry)       0.0852          0.1163  +36.5%
 Juicy queenbeet(8x queenbeet)              4.55e-9         4.55e-9    same
 Golden clover  (4x clover)                   0.0046          0.0049     +7%
 Shriekbulb     (5x elderwort)                0.0120          0.0120    same
