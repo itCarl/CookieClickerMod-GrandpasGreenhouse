@@ -111,9 +111,9 @@ slow parent is. Sown in step, it covers the slow window for as long as its own
 window lasts; if that is the shorter one it is replanted and cycles freely for
 the rest.
 
-On the benchmark below, timed sowing reaches 31.3 of 34 against 30.9 without
-it (`node moddev/bench.js 3000 20 untimed`), and gets there faster: 15 species
-by step 569 instead of 828, 25 by step 1038 instead of 1299.
+On the benchmark below it makes no real difference overall: 31.1 of 34 with
+timed sowing against 31.3 without it (`node moddev/bench.js 3000 20 untimed`),
+and 25 species by step 989 against 962.
 
 ### Immortals are planned around
 
@@ -162,6 +162,11 @@ units. When it wins, the assistant deliberately clears the plot, waits for
 meddleweed, and lets it ripen to age 90 before uprooting it - the spore it drops
 when pulled is worth `0.2 * age/100`, so about 18% at 90 against 10% at
 maturity.
+
+That wait is only needed until meddleweed itself is banked. From then on the
+assistant sows it on every free tile instead of clearing the plot for a wild
+one, and uproots it ripe for the two spores it can drop, Brown mold and
+Crumbspore. A spore that lands is protected like any other seedling.
 
 ### A seedling secures its seed
 
@@ -213,19 +218,19 @@ node moddev/bench.js 3000 20
 
                 seeds unlocked of 34
   Tend mode                     6.8
-  Breed mode                   31.3    (per seed: 32, 31, 32, 32, 32, 28, 33,
-                                        32, 31, 31, 31, 30, 32, 31, 32, 31,
-                                        30, 32, 31, 31)
+  Breed mode                   31.1    (per seed: 32, 32, 29, 32, 31, 31, 33,
+                                        31, 32, 32, 32, 31, 31, 31, 31, 31,
+                                        28, 31, 31, 31)
 
   Breed, steps to reach N species (every seed)
-   5 by step 157     10 by step 446     15 by step 569
-  20 by step 767     25 by step 1038
+   5 by step 137     10 by step 342     15 by step 483
+  20 by step 672     25 by step 989
 ```
 
 Until layouts were planned around immortals (see above), one seed in twenty
 stopped at 14: elderwort scattered across the plot by earlier layouts left the
-nursery no tile without neighbours, and the assistant said it was stuck. That
-seed now reaches 32. The stuck state itself still exists - a plot walled off by
+nursery no tile without neighbours, and the assistant said it was stuck. No
+seed stops there now. The stuck state itself still exists - a plot walled off by
 immortals cannot grow a weed - but no seed in this run reaches it.
 
 Tend is not a strawman - it harvests everything mature, which is what banks a
