@@ -70,7 +70,7 @@ seed is banked.
   import them as JSON. Your layouts are kept in the game save and never
   redrawn by the mod.
 
-Starting from a fresh save, it unlocks about 31.3 of 34 species unattended in
+Starting from a fresh save, it unlocks about 31.1 of 34 species unattended in
 3000 garden steps, against 6.8 for tending alone.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

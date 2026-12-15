@@ -589,7 +589,7 @@ function bestTarget(m, secured) {
  * whatever banking each of those would itself unblock. Zero once the whole
  * weed/fungus gateway is banked - there is nothing left for a nursery to reach.
  */
-function nurseryGain(m) {
+function nurseryGain(m, secured) {
 	var gain = 0;
 	// The weed itself is read off the game's own flag; the fungi it drops are
 	// hardcoded in M.harvest, so their names are checked against the garden
@@ -598,12 +598,27 @@ function nurseryGain(m) {
 	for (var k in m.plants) {
 		if (m.plants[k].weed && !m.plants[k].unlocked) gain += 1;
 	}
-	var spores = ['brownMold', 'crumbspore'];
-	for (var i = 0; i < spores.length; i++) {
-		var sp = m.plants[spores[i]];
-		if (sp && !sp.unlocked) gain += 1 + unblockCount(m, spores[i]);
+	for (var i = 0; i < SPORES.length; i++) {
+		var sp = m.plants[SPORES[i]];
+		if (sp && !sp.unlocked && !(secured && secured[SPORES[i]])) gain += 1 + unblockCount(m, SPORES[i]);
 	}
 	return gain;
+}
+
+/** What uprooting a ripe meddleweed can leave behind (hardcoded in the game's onKill). */
+var SPORES = ['brownMold', 'crumbspore'];
+
+/**
+ * The weed the nursery can sow, or null while none is banked. Waiting for one
+ * to sprout by itself on a bare plot is only necessary until then: a banked
+ * weed is planted like any other seed, on any tile, on any soil.
+ */
+function nurseryWeed(m) {
+	for (var k in m.plants) {
+		var p = m.plants[k];
+		if (p.weed && p.unlocked && p.plantable) return k;
+	}
+	return null;
 }
 
 /**
@@ -618,8 +633,8 @@ function nurseryGain(m) {
  * The weed sprouts at 0.002 * weedMult per bare, wholly isolated tile, and
  * uprooting it ripe returns a spore about 18% of the time.
  */
-function nurseryScore(m) {
-	var gain = nurseryGain(m);
+function nurseryScore(m, secured) {
+	var gain = nurseryGain(m, secured);
 	if (!gain) return 0;
 	// The gate is deliberately binary, not a scale-down: the nursery clears
 	// the plot itself, so what stands on it today says nothing about how many
@@ -627,6 +642,10 @@ function nurseryScore(m) {
 	// Scaling by today's occupancy just delays the nursery while the planner
 	// keeps planting elderwort, which is how a plot becomes unweedable.
 	if (!nurseryCapacity(m)) return 0;
+	// A sown weed does not wait on the sprouting roll, so the soil's weed
+	// multiplier has no say: a tile yields one uprooting per ripening.
+	var weed = nurseryWeed(m);
+	if (weed) return 0.2 * (S.ripenWeeds / 100) * gain * ageStep(m.plants[weed]) / S.ripenWeeds;
 	var weedMult = m.soilsById[m.soil].weedMult;
 	return 0.002 * weedMult * 0.2 * (S.ripenWeeds / 100) * gain;
 }
@@ -637,9 +656,12 @@ function nurseryScore(m) {
  * except an immortal - so a tile counts unless an immortal sits on it or on
  * one of its eight neighbours. Scattered elderwort can push this to zero, and
  * a nursery that cannot produce a single weed is not a plan, it is a deadlock.
+ * A banked weed is sown, neighbours or not, so then only the immortal's own
+ * tile is lost.
  */
 function nurseryCapacity(m) {
 	var tiles = unlockedTiles(m), n = 0;
+	if (nurseryWeed(m)) return tiles.length - immortalTiles(m).length;
 	for (var t = 0; t < tiles.length; t++) {
 		var x = tiles[t][0], y = tiles[t][1], blocked = false;
 		for (var dy = -1; dy <= 1 && !blocked; dy++) {
@@ -671,7 +693,15 @@ function decideBreed(m) {
 	// seedling is lost before it is banked, it is simply no longer on the plot
 	// and the species is the target again.
 	var growing = seedlingsOnPlot(m), secured = {}, protect = [];
+	// A spore a sown nursery dropped is secured the same way. Left unguarded,
+	// the weeds around it would soon overrun it.
+	if (nurseryWeed(m)) {
+		for (var i = 0; i < SPORES.length; i++) {
+			if (growing[SPORES[i]]) { secured[SPORES[i]] = 1; protect.push(SPORES[i]); }
+		}
+	}
 	var d = decideFor(m, secured);
+	if (d.stuck && protect.length) { secured = {}; protect = []; d = decideFor(m, secured); }
 	while (d.target && growing[d.target]) {
 		secured[d.target] = 1;
 		protect.push(d.target);
@@ -695,7 +725,7 @@ function decideFor(m, secured) {
 	}
 
 	var bt = bestTarget(m, secured);
-	var ns = nurseryScore(m);
+	var ns = nurseryScore(m, secured);
 	if (ns > bt.score) return {nursery: true};
 	if (!bt.key) {
 		// Nothing sowable leads anywhere new. The nursery is the way out -
@@ -711,7 +741,7 @@ function decideFor(m, secured) {
 	// branch is stranded for good. Say so, the way a fully blocked plot does,
 	// instead of grinding the dead end forever while a dozen seeds sit behind a
 	// weed that can never sprout.
-	if (nurseryGain(m) && !nurseryCapacity(m) && !unblockCount(m, bt.key)) return {stuck: true};
+	if (nurseryGain(m, secured) && !nurseryCapacity(m) && !unblockCount(m, bt.key)) return {stuck: true};
 	return {target: bt.key, recipe: bestRecipeFor(m, bt.key)};
 }
 
@@ -1490,7 +1520,11 @@ function wantedPlanKey(m) {
 		// The protected seedlings, where they stand, are part of the key: one
 		// sprouting or being banked re-plans, and asks about clearing again.
 		var ps = protectKey(protectedTiles(m, d.protect));
-		if (d.nursery || !d.recipe) return 'breed:nursery' + ps;
+		if (d.nursery || !d.recipe) {
+			if (!nurseryWeed(m)) return 'breed:nursery' + ps;
+			return 'breed:nursery:sown:' + unlockedTiles(m).length + ps +
+				protectKey(immortalTiles(m)).replace(':protect:', ':stay:');
+		}
 		// So are the immortals the layout is planned around.
 		if (IMMORTALS_FIXED) ps += protectKey(immortalTiles(m)).replace(':protect:', ':stay:');
 		return breedPlanKey(m, d.target, d.recipe) + ps;
@@ -1544,14 +1578,27 @@ function plantPlanKey(m) {
  * the assistant deliberately clears the plot, waits for meddleweed, and lets
  * it ripen before uprooting it, because the spore it drops on being pulled is
  * worth 0.2 * age/100 - about 18% at age 90 against 10% at maturity.
+ *
+ * Once meddleweed itself is banked none of that waiting is needed: the weed is
+ * sown on every free tile and uprooted ripe, for the spores alone.
  */
-function nurseryPlan(key) {
+function nurseryPlan(m, key, prot, guard) {
+	var grid = emptyGrid(), weed = nurseryWeed(m);
+	if (weed) {
+		var tiles = unlockedTiles(m), stay = immortalTiles(m), i;
+		for (i = 0; i < tiles.length; i++) grid[tiles[i][1]][tiles[i][0]] = weed;
+		for (i = 0; i < stay.length; i++) grid[stay[i].y][stay[i].x] = stay[i].key;
+		enforceProtection(m, grid, prot, guard);
+	}
 	return {
-		grid:    emptyGrid(),
+		grid:    grid,
 		score:   0,
 		nursery: true,
+		sown:    weed,
 		key:     key,
-		label:   'Nursery'
+		label:   'Nursery',
+		protect: prot,
+		guard:   guard
 	};
 }
 
@@ -1573,10 +1620,9 @@ function rebuildPlan(m, force) {
 		}
 		var prot = protectedTiles(m, d.protect), guard = guardedTiles(m, prot);
 		if (d.nursery || !d.recipe) {
-			plan = nurseryPlan(want);
-			plan.protect = prot;
-			plan.guard = guard;
-			statusText = 'nursery: clearing the plot so meddleweed can sprout';
+			plan = nurseryPlan(m, want, prot, guard);
+			statusText = plan.sown ? 'nursery: growing meddleweed for its spores' :
+				'nursery: clearing the plot so meddleweed can sprout';
 			return plan;
 		}
 		plan = planBreed(m, d.recipe, prot, IMMORTALS_FIXED ? immortalTiles(m) : null);
@@ -2280,7 +2326,8 @@ function plantAt(m, p, x, y, budget) {
  * that also covers the breed target, which is unbanked by definition), and
  * the layout's own plants on their own tiles.
  *
- * A plant that has not matured is listed only on the nursery plot, or when
+ * A plant that has not matured is listed only on a nursery plot that has to
+ * be bare (a sown one does not), or when
  * clearImmediately is on: by default it is left to grow until it matures, and
  * with the setting it is taken as soon as it sprouts, before a spreading
  * fungus can seed its neighbours.
@@ -2301,7 +2348,7 @@ function removalsFor(m) {
 	if (!layoutMode()) return out;
 	if (!plan || !plan.grid || !S.keepPlan) return out;
 
-	var grid = plan.grid, nursery = !!plan.nursery, tiles = unlockedTiles(m), guard = plan.guard || {};
+	var grid = plan.grid, nursery = !!plan.nursery && !plan.sown, tiles = unlockedTiles(m), guard = plan.guard || {};
 	for (var t = 0; t < tiles.length; t++) {
 		var x = tiles[t][0], y = tiles[t][1], tile = m.plot[y][x];
 		var p = plantOf(m, tile);
@@ -2346,7 +2393,8 @@ function runStep(m) {
 	if (S.mode === 'off') { statusText = 'off'; return; }
 
 	var grid = layoutMode() ? (plan && plan.grid) : null;
-	var nursery = !!(plan && plan.nursery);
+	var sown = (layoutMode() && plan && plan.sown) || null;
+	var nursery = !!(plan && plan.nursery) && !sown;
 	var guard = (layoutMode() && plan && plan.guard) || {};
 	var tiles = unlockedTiles(m);
 	var t, x, y;
@@ -2391,7 +2439,8 @@ function runStep(m) {
 			// drops a spore at 0.2 * age/100, so it is worth letting it ripen
 			// first. Only then is it in the way.
 			var wanted = grid && grid[y][x] === p.key;
-			if (S.pullWeeds && !wanted && age >= S.ripenWeeds) harvestAt(m, x, y);
+			// A sown nursery wants its weeds only for that spore.
+			if ((sown || (S.pullWeeds && !wanted)) && age >= S.ripenWeeds) harvestAt(m, x, y);
 			continue;
 		}
 
@@ -2463,7 +2512,10 @@ function runStep(m) {
 		if (soilNote) statusText += ' - ' + soilNote;
 	}
 	var live = liveProtect(m, plan);
-	if (live.length && plan.target) {
+	if (sown) {
+		statusText = 'nursery: growing meddleweed for its spores - ' + statusText;
+		if (live.length) statusText = 'protecting ' + protectText(m, live) + ' - ' + statusText;
+	} else if (live.length && plan.target) {
 		statusText = 'protecting ' + protectText(m, live) + ', now breeding ' +
 			m.plants[plan.target].name + ' - ' + statusText;
 	}
@@ -3705,6 +3757,10 @@ function refreshPanel() {
 			setText('ggRecipe', 'Immortal plants sit on or next to every tile, so meddleweed can ' +
 				'never sprout, and nothing you can sow breeds a missing seed. Harvesting an ' +
 				'immortal by hand frees a corner for the nursery.');
+		} else if (plan && plan.sown) {
+			setText('ggChoiceInfo', 'nursery');
+			setText('ggRecipe', 'Growing your meddleweed on purpose: uprooting it once ripe can drop ' +
+				'the Brown mold and Crumbspore seeds you are missing, and those open the fungus branch.');
 		} else if (plan && plan.nursery) {
 			setText('ggChoiceInfo', 'nursery');
 			setText('ggRecipe', 'Nothing you can sow breeds anything you are missing. The plot is ' +

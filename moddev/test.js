@@ -3601,6 +3601,69 @@ console.log('\nimmortals on the plot');
 	ok('a linked layout still links by the recipe key', !/:stay:/.test(sb.mod.getPlan().recipeKey));
 })();
 
+/* ------------------------------------------------------------------ *
+ * 17. A banked meddleweed is sown, not waited for
+ *
+ * The nursery used to clear the plot and wait for a wild weed even with the
+ * seed in the bank, and whether it did depended on the soil in place.
+ * ------------------------------------------------------------------ */
+console.log('\nnursery with meddleweed banked');
+
+function sownNursery(soil) {
+	var sb = fresh({seed: 5, level: 9, cookies: 1e30, cookiesPs: 1});
+	sb.unlock(['bakerWheat', 'thumbcorn', 'cronerice', 'gildmillet', 'clover',
+		'shimmerlily', 'elderwort', 'meddleweed']);
+	sb.clear();
+	sb.M.soil = sb.M.soils[soil || 'dirt'].id;
+	sb.mod.setMode('breed');
+	sb.mod.setTarget('');
+	sb.mod.replan();
+	return sb;
+}
+
+['dirt', 'fertilizer', 'clay', 'pebbles', 'woodchips'].forEach(function (soil) {
+	var sb = sownNursery(soil);
+	sb.mod.runStepNow();
+	eq('on ' + soil + ' every tile is sown with meddleweed', countOnPlot(sb, 'meddleweed'), 36);
+	ok('and the status does not claim to wait for one', !/waiting for meddleweed|can sprout/.test(sb.mod.getStatus()),
+		sb.mod.getStatus());
+});
+
+(function () {
+	var sb = sownNursery();
+	sb.plant('clover', 2, 2, 1);
+	sb.mod.replan();
+	eq('a young plant is not asked about: the plot need not be bare', sb.mod.getRemovals().length, 0);
+
+	sb = sownNursery();
+	sb.mod.getSettings().pullWeeds = false;
+	sb.plant('meddleweed', 0, 0, 95);
+	sb.plant('meddleweed', 3, 3, 60);
+	sb.mod.runStepNow();
+	ok('a ripe weed is uprooted for its spore', sb.M.plot[0][0][1] < 95, JSON.stringify(sb.M.plot[0][0]));
+	eq('an unripe one is left to ripen', sb.M.plot[3][3][1], 60);
+})();
+
+(function () {
+	var sb = sownNursery();
+	sb.plant('brownMold', 2, 2, 5);
+	sb.plant('meddleweed', 2, 1, 60);
+	sb.mod.replan();
+	var plan = sb.mod.getPlan();
+	ok('a dropped spore is protected', plan.protect.some(function (p) { return p.key === 'brownMold'; }),
+		JSON.stringify(plan.protect));
+	ok('no weed is planned on its edges', plan.grid[1][2] !== 'meddleweed' && plan.grid[3][2] !== 'meddleweed' &&
+		plan.grid[2][1] !== 'meddleweed' && plan.grid[2][3] !== 'meddleweed');
+	sb.mod.runStepNow();
+	ok('and the one standing there is pulled', sb.M.plot[1][2][1] !== 60, JSON.stringify(sb.M.plot[1][2]));
+})();
+
+(function () {
+	var sb = sownNursery();
+	for (var i = 0; i < 200; i++) sb.step();
+	ok('the spores get banked', !!sb.M.plants.brownMold.unlocked && !!sb.M.plants.crumbspore.unlocked);
+})();
+
 /* ------------------------------------------------------------------ */
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
